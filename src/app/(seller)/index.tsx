@@ -1,6 +1,15 @@
 import { sellerApi } from '@/api/seller';
 import { useRealtimeSync } from '@/hooks/useRealtimeSync';
-import type { SellerDashboardData, Shift, SaleItem } from '@/api/types';
+import type {
+  SaleItem,
+  SellerDashboardData,
+  SellerIncentiveData,
+  SellerReportData,
+  SellerReportPreset,
+  Shift,
+} from '@/api/types';
+import { AttendanceFilterButton } from '@/components/common/AttendanceFilterModal';
+import { DateRangeFilterModal } from '@/components/common/DateRangeFilterModal';
 import { FaceVerificationModal, type FaceVerificationResult } from '@/components/common/FaceVerificationModal';
 import { ShiftAuthVerificationModal, type ShiftAuthResult } from '@/components/common/ShiftAuthVerificationModal';
 import { MobileNavigationDrawer } from '@/components/common/MobileNavigationDrawer';
@@ -35,9 +44,14 @@ import {
   getCurrentLocationWithAddress,
   type LocationResult,
 } from '@/utils/locationUtils';
+import {
+  ADMIN_DATE_FILTER_PRESETS,
+  composeFallbackSellerReport,
+  getSellerReportDateRange,
+} from '@/utils/reportFilterUtils';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   ActivityIndicator,
@@ -60,10 +74,23 @@ export default function SellerDashboardScreen() {
   const { user, role } = useAuth();
   const userId = user?.id;
   const [data, setData] = useState<SellerDashboardData | null>(null);
+  const [report, setReport] = useState<SellerReportData | null>(null);
+  const [incentives, setIncentives] = useState<SellerIncentiveData | null>(null);
   const [recentSales, setRecentSales] = useState<SaleItem[]>([]);
   const [currentShift, setCurrentShift] = useState<Shift | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+
+  // Overview Stat Filter State (All Time / Today / Last 7 Days / This Month / Custom Range)
+  const [preset, setPreset] = useState<SellerReportPreset>('all');
+  const [customFromDateKey, setCustomFromDateKey] = useState<string | undefined>();
+  const [customToDateKey, setCustomToDateKey] = useState<string | undefined>();
+  const [filterModalOpen, setFilterModalOpen] = useState(false);
+
+  const activeRange = useMemo(
+    () => getSellerReportDateRange({ preset, customFromDateKey, customToDateKey }),
+    [preset, customFromDateKey, customToDateKey]
+  );
 
   // Shift Modal & Verification State
   const [startShiftModalVisible, setStartShiftModalVisible] = useState(false);
@@ -74,15 +101,13 @@ export default function SellerDashboardScreen() {
   const [currentLocation, setCurrentLocation] = useState<LocationResult | null>(null);
   const [isAcquiringLocation, setIsAcquiringLocation] = useState(false);
   const [gpsTraveledDistanceKm, setGpsTraveledDistanceKm] = useState<number>(0);
-  const [pendingOdometerKm, setPendingOdometerKm] = useState<number>(0);
-  const [odometerKm, setOdometerKm] = useState('');
   const [shiftRemarks, setShiftRemarks] = useState('');
   const [isShiftSubmitting, setIsShiftSubmitting] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
 
   const loadDashboard = useCallback(async () => {
     try {
-      const [dashData, shiftData, salesData] = await Promise.all([
+      const [dashData, shiftData, salesData, incData, reportRes] = await Promise.all([
         sellerApi.getDashboard().catch(() => ({
           todaySalesPaise: 0,
           todayOrdersCount: 0,
@@ -97,11 +122,49 @@ export default function SellerDashboardScreen() {
           }
           return { shift: null };
         }),
-        sellerApi.listSales({ page: 1, pageSize: 3 }).catch(() => ({ items: [] })),
+        sellerApi
+          .listSales({
+            page: 1,
+            pageSize: 50,
+            ...(activeRange.fromIso ? { from: activeRange.fromIso } : {}),
+            ...(activeRange.toIso ? { to: activeRange.toIso } : {}),
+          })
+          .catch(() => ({ items: [] })),
+        sellerApi.getIncentives().catch(() => null),
+        sellerApi
+          .getReport({ from: activeRange.fromDateKey, to: activeRange.toDateKey })
+          .catch(() => null),
       ]);
 
       setData(dashData as SellerDashboardData);
-      setRecentSales(Array.isArray((salesData as any)?.items) ? (salesData as any).items.slice(0, 3) : []);
+      const salesItems = Array.isArray((salesData as any)?.items) ? (salesData as any).items : [];
+      setRecentSales(salesItems.slice(0, 4));
+      if (incData) {
+        setIncentives(incData);
+      }
+
+      if (reportRes) {
+        setReport(reportRes);
+      } else {
+        const shiftHistory = await sellerApi
+          .getShiftHistory({
+            page: 1,
+            pageSize: 60,
+            from: activeRange.fromIso,
+            to: activeRange.toIso,
+          })
+          .catch(() => ({ items: [] }));
+        setReport(
+          composeFallbackSellerReport({
+            shifts: shiftHistory?.items || [],
+            sales: salesItems,
+            incentives: incData,
+            fromDateKey: activeRange.fromDateKey,
+            toDateKey: activeRange.toDateKey,
+          })
+        );
+      }
+
       let activeShift = (shiftData as any)?.shift ?? null;
       const cached = userId ? await draftStorage.getActiveShift(userId).catch(() => null) : null;
       if (activeShift && typeof activeShift === 'object') {
@@ -121,7 +184,7 @@ export default function SellerDashboardScreen() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [userId]);
+  }, [userId, activeRange.fromDateKey, activeRange.toDateKey, activeRange.fromIso, activeRange.toIso]);
 
   const fetchLiveLocation = useCallback(async (forceFresh = true): Promise<LocationResult | null> => {
     setIsAcquiringLocation(true);
@@ -213,6 +276,19 @@ export default function SellerDashboardScreen() {
     }
 
     const r = authResult as any;
+    const resolvedMethod =
+      r?.faceMethod ||
+      (r?.method === 'FINGERPRINT'
+        ? 'FINGERPRINT_BACKUP'
+        : r?.method === 'MOBILE_PASSWORD'
+          ? 'PASSWORD_BACKUP'
+          : 'FACE_MATCH_VERIFIED');
+    const authLabel =
+      resolvedMethod === 'FINGERPRINT_BACKUP'
+        ? 'Fingerprint'
+        : resolvedMethod === 'PASSWORD_BACKUP'
+          ? 'Account Password'
+          : 'Face Verification';
     try {
       const res = await sellerApi.startShift({
         startOdometerKm: 0,
@@ -222,7 +298,7 @@ export default function SellerDashboardScreen() {
         faceVerified: r?.faceVerified ?? false,
         facePhoto: r?.facePhoto || '',
         faceConfidence: r?.faceConfidence ?? r?.confidence ?? 1.0,
-        faceMethod: r?.faceMethod || (r?.method === 'FINGERPRINT' ? 'FINGERPRINT_BACKUP' : r?.method === 'MOBILE_PASSWORD' ? 'PASSWORD_BACKUP' : 'FACE_MATCH_VERIFIED'),
+        faceMethod: resolvedMethod,
         faceVerificationToken: r?.faceVerificationToken,
         backupPassword: r?.backupPassword,
       });
@@ -241,13 +317,6 @@ export default function SellerDashboardScreen() {
           await draftStorage.saveActiveShift(userId, enrichedShift).catch(() => { });
         }
       }
-      setOdometerKm('');
-      const authLabel =
-        r?.faceMethod === 'PASSWORD_BACKUP'
-          ? 'password backup'
-          : r?.faceMethod === 'FINGERPRINT_BACKUP'
-          ? 'fingerprint backup'
-          : 'live face verification';
       const areaLabel = formatShortAddressLabel(loc.address, loc.street || 'Location verified');
       Alert.alert(
         'Shift Started',
@@ -275,7 +344,6 @@ export default function SellerDashboardScreen() {
       if (userId) {
         await draftStorage.saveActiveShift(userId, fallbackShift).catch(() => {});
       }
-      setOdometerKm('');
       Alert.alert(
         'Shift Started',
         `Duty shift active.\nVerified Location: ${formatShortAddressLabel(loc.address, loc.street || 'Location verified')}`
@@ -357,7 +425,6 @@ export default function SellerDashboardScreen() {
       if (userId) {
         await draftStorage.clearActiveShift(userId).catch(() => { });
       }
-      setOdometerKm('');
       setShiftRemarks('');
 
       const distResult = computeShiftTravelDistance(closedShift);
@@ -384,7 +451,6 @@ export default function SellerDashboardScreen() {
           {
             text: 'Start Shift Now',
             onPress: () => {
-              setOdometerKm('');
               setStartShiftModalVisible(true);
             },
           },
@@ -403,6 +469,108 @@ export default function SellerDashboardScreen() {
     })}`;
   };
 
+  // Filtered Stat Card Metrics
+  const filteredSalesPaise =
+    report?.summary?.totalSalesPaise ??
+    (preset === 'today' ? (data?.todaySalesPaise ?? 0) : (data?.monthSalesPaise ?? 0));
+  const filteredOrdersCount =
+    report?.summary?.confirmedOrdersCount ??
+    (preset === 'today' ? (data?.todayOrdersCount ?? 0) : recentSales.length);
+  const filteredPackets = report?.summary?.totalPacketsSold ?? 0;
+  const filteredShopsVisited = report?.summary?.shopsVisited ?? 0;
+  const filteredIncentivePaise =
+    report?.summary?.netIncentivePaise ?? incentives?.currentMonthEarnedPaise ?? 0;
+  const ratePaise =
+    report?.ratePerPacketPaise ??
+    incentives?.effectiveRatePaise ??
+    incentives?.ratePerPacketPaise ??
+    100;
+
+  // Incentive Ledger Summary & Recent Records (Paid / Unpaid)
+  const lifetimeEarnedPaise =
+    incentives?.adjustedEntitlementPaise ??
+    incentives?.summary?.adjustedEntitlementPaise ??
+    incentives?.totalEarnedPaise ??
+    incentives?.currentMonthEarnedPaise ??
+    0;
+  const paidPaise = incentives?.totalPaidPaise ?? incentives?.summary?.totalPaidPaise ?? 0;
+  const pendingPaise =
+    incentives?.pendingPayoutPaise ?? incentives?.summary?.outstandingPaise ?? 0;
+  const incentiveOverallStatus =
+    incentives?.summary?.status ||
+    incentives?.status ||
+    (paidPaise > 0 && pendingPaise <= 0
+      ? 'PAID'
+      : paidPaise > 0 && pendingPaise > 0
+        ? 'PARTIAL'
+        : pendingPaise > 0
+          ? 'UNPAID'
+          : 'PENDING');
+
+  const recentIncentiveRecords = useMemo(() => {
+    const records: Array<{
+      key: string;
+      title: string;
+      subtitle: string;
+      amountPaise: number;
+      status: 'PAID' | 'PARTIAL' | 'UNPAID';
+    }> = [];
+
+    const monthsList = Array.isArray(incentives?.months) ? incentives.months : [];
+    for (const m of monthsList) {
+      if ((m.confirmedPackets || 0) <= 0 && (m.adjustedEntitlementPaise || 0) <= 0) continue;
+      const st: 'PAID' | 'PARTIAL' | 'UNPAID' =
+        m.status === 'PAID'
+          ? 'PAID'
+          : m.status === 'PARTIALLY_PAID'
+            ? 'PARTIAL'
+            : 'UNPAID';
+      records.push({
+        key: `period-${m.year}-${m.month}`,
+        title: m.label || `${m.month}/${m.year}`,
+        subtitle: `${(m.confirmedPackets || 0).toLocaleString('en-IN')} pkts • Paid ${formatRupees(m.allocatedPaidPaise || 0)}${
+          (m.outstandingPaise || 0) > 0 ? ` • Due ${formatRupees(m.outstandingPaise)}` : ''
+        }`,
+        amountPaise: m.adjustedEntitlementPaise ?? m.salesIncentivePaise ?? 0,
+        status: st,
+      });
+    }
+
+    const payoutsList = Array.isArray(incentives?.payouts) ? incentives.payouts : [];
+    for (const p of payoutsList.slice(0, 2)) {
+      const dateLabel = p.paymentDate
+        ? new Date(p.paymentDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
+        : '';
+      records.push({
+        key: `payout-${p.id || p.paymentDate}`,
+        title: `Payout (${p.paymentMethod || 'BANK'})`,
+        subtitle: [dateLabel, p.remarks || p.referenceId].filter(Boolean).join(' • ') || 'Settled by Admin',
+        amountPaise: p.amountPaise || 0,
+        status: 'PAID',
+      });
+    }
+
+    if (records.length === 0 && Array.isArray(incentives?.items)) {
+      for (const item of incentives.items.slice(0, 3)) {
+        const qty = Number(item.quantity ?? 0);
+        const amt = Number(item.incentiveAmountPaise ?? qty * ratePaise);
+        const shop = item.customer?.shopName || 'Confirmed Order';
+        const d = item.date
+          ? new Date(item.date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
+          : '';
+        records.push({
+          key: `item-${item.saleId || shop}-${d}`,
+          title: shop,
+          subtitle: `${qty.toLocaleString('en-IN')} pkts${d ? ` • ${d}` : ''}`,
+          amountPaise: amt,
+          status: pendingPaise <= 0 && paidPaise > 0 ? 'PAID' : 'UNPAID',
+        });
+      }
+    }
+
+    return records.slice(0, 4);
+  }, [incentives, ratePaise, pendingPaise, paidPaise]);
+
   return (
     <View style={styles.container}>
       <Header
@@ -418,42 +586,104 @@ export default function SellerDashboardScreen() {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[BrandColors.pink.primary]} />}
       >
         <View style={styles.contentWrapper}>
-          {/* Primary Action Card: My Field Sales */}
-          <View style={styles.heroSalesCard}>
-            <View style={styles.heroSalesHeader}>
-              <View style={styles.heroSalesIconBox}>
-                <Ionicons name="stats-chart" size={18} color="#FFFFFF" />
-              </View>
-              <View style={{ flex: 1, marginLeft: 10 }}>
-                <Text style={styles.heroSalesTitle}>My Field Sales</Text>
-                <Text style={styles.heroSalesSub}>Daily sales & visits</Text>
-              </View>
+          {/* 1. Top Filterable Stat Cards (Today / Days / Month / All Time / Date Range) */}
+          <View style={styles.overviewHeaderRow}>
+            <View style={styles.overviewTitleGroup}>
+              <Text style={styles.sectionHeading}>Overview</Text>
+              <Pressable
+                onPress={() => setFilterModalOpen(true)}
+                style={styles.activeFilterChip}
+                accessibilityRole="button"
+                accessibilityLabel={`Active filter ${activeRange.label}`}
+              >
+                <Ionicons name="calendar-outline" size={12} color={BrandColors.pink.primary} />
+                <Text style={styles.activeFilterChipText} numberOfLines={1}>
+                  {preset === 'custom_range' ? activeRange.subtitle : activeRange.label}
+                </Text>
+              </Pressable>
             </View>
-            <View style={styles.heroSalesButtons}>
+            <View style={styles.overviewRightActions}>
               <TouchableOpacity
-                style={styles.heroNewSaleBtn}
-                onPress={() => handleProtectedFieldAction('/(seller)/sales/new', 'record new sales')}
-                activeOpacity={0.85}
-                accessibilityRole="button"
-                accessibilityLabel="New Sale"
+                onPress={() => router.push('/(seller)/reports' as any)}
+                hitSlop={HitSlop.sm}
               >
-                <Ionicons name="cart" size={16} color={BrandColors.pink.dark} style={{ marginRight: 6 }} />
-                <Text style={styles.heroNewSaleText}>New Sale</Text>
+                <Text style={styles.viewAllLink}>My Report ›</Text>
               </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.heroShiftBtn}
-                onPress={() => router.push('/(seller)/attendance' as any)}
-                activeOpacity={0.85}
-                accessibilityRole="button"
-                accessibilityLabel="Attendance & Duty"
-              >
-                <Ionicons name="calendar-outline" size={16} color="#FFFFFF" style={{ marginRight: 6 }} />
-                <Text style={styles.heroShiftText}>Attendance</Text>
-              </TouchableOpacity>
+              <AttendanceFilterButton
+                onPress={() => setFilterModalOpen(true)}
+                hasActiveFilter={preset !== 'all'}
+                accentColor={BrandColors.pink.primary}
+                accessibilityLabel="Filter overview stats by Today, 7 Days, Month, All Time or Date Range"
+              />
             </View>
           </View>
 
-          {/* Active Shift Card */}
+          {loading ? (
+            <View style={styles.metricsGrid}>
+              <View style={styles.metricsRow}>
+                <StatCardSkeleton />
+                <StatCardSkeleton />
+              </View>
+              <View style={styles.metricsRow}>
+                <StatCardSkeleton />
+                <StatCardSkeleton />
+              </View>
+            </View>
+          ) : (
+            <View style={styles.metricsGrid}>
+              <View style={styles.metricsRow}>
+                <StatCard
+                  title="Sales Revenue"
+                  value={formatRupees(filteredSalesPaise)}
+                  icon="wallet-outline"
+                  iconColor={BrandColors.pink.primary}
+                  iconBg={BrandColors.pink.subtle}
+                  variant="pink"
+                  changeLabel={`${filteredPackets.toLocaleString('en-IN')} pkts • ${activeRange.label}`}
+                  onPress={() => router.push('/(seller)/sales' as any)}
+                />
+                <StatCard
+                  title="Orders Booked"
+                  value={String(filteredOrdersCount)}
+                  icon="receipt-outline"
+                  iconColor={BrandColors.green.primary}
+                  iconBg={BrandColors.green.subtle}
+                  variant="green"
+                  changeLabel={`${filteredShopsVisited} shops visited`}
+                  onPress={() => router.push('/(seller)/sales' as any)}
+                />
+              </View>
+              <View style={styles.metricsRow}>
+                <StatCard
+                  title="Earned Incentive"
+                  value={formatRupees(filteredIncentivePaise)}
+                  icon="ribbon-outline"
+                  iconColor={BrandColors.pink.dark}
+                  iconBg={BrandColors.pink.subtle}
+                  variant="default"
+                  changeLabel={`₹${(ratePaise / 100).toFixed(2)}/pkt`}
+                  onPress={() => router.push('/(seller)/incentives' as any)}
+                />
+                <StatCard
+                  title="Available Stock"
+                  value={
+                    data?.lowStockCount
+                      ? `${data.lowStockCount} Low`
+                      : `${(data?.stockBalance ?? 0).toLocaleString('en-IN')} Pkts`
+                  }
+                  icon="cube-outline"
+                  iconColor={Colors.light.textSecondary}
+                  iconBg={Colors.light.surfaceMuted}
+                  variant={data?.lowStockCount ? 'pink' : 'default'}
+                  changeLabel="Van stock"
+                  onPress={() => router.push('/(seller)/inventory' as any)}
+                  animate={false}
+                />
+              </View>
+            </View>
+          )}
+
+          {/* 2. Single Clean Daily Shift & Field Action Card */}
           <Card
             variant={currentShift ? 'elevated' : 'outlined'}
             style={[styles.shiftCard, currentShift ? styles.shiftCardActive : undefined]}
@@ -471,10 +701,10 @@ export default function SellerDashboardScreen() {
                 </View>
                 <Text style={styles.shiftSubtitle}>
                   {currentShift
-                    ? (currentShift.startAddress
-                      ? `Shift Active • Started at ${currentShift.startAddress.split(',')[0] || currentShift.startAddress}`
-                      : 'Shift Active • GPS Beat Active')
-                    : 'No active shift. Start shift to take orders.'}
+                    ? currentShift.startAddress
+                      ? `Active • ${currentShift.startAddress.split(',')[0] || currentShift.startAddress}`
+                      : 'Active • GPS Tracking On'
+                    : 'Start your shift to take orders and check in at shops.'}
                 </Text>
                 {currentShift && currentShift.totalDistanceKm ? (
                   <View style={styles.shiftDistanceRow}>
@@ -492,19 +722,27 @@ export default function SellerDashboardScreen() {
             {currentShift ? (
               <View style={styles.shiftActionsRow}>
                 <Button
-                  title="Attendance & Visits"
+                  title="New Sale"
+                  variant="primary"
+                  size="sm"
+                  onPress={() => handleProtectedFieldAction('/(seller)/sales/new', 'record new sales')}
+                  icon={<Ionicons name="cart-outline" size={16} color="#FFFFFF" />}
+                  style={styles.shiftTrackerBtn}
+                />
+                <Button
+                  title="Attendance"
                   variant="secondary"
                   size="sm"
                   onPress={() => router.push('/(seller)/attendance' as any)}
-                  icon={<Ionicons name="time" size={16} color="#FFFFFF" />}
-                  style={styles.shiftTrackerBtn}
+                  icon={<Ionicons name="time-outline" size={16} color="#FFFFFF" />}
+                  style={styles.endShiftBtn}
                 />
                 <Button
                   title="End Shift"
                   variant="outline"
                   size="sm"
                   onPress={handleOpenEndShiftModal}
-                  icon={<Ionicons name="stop-circle-outline" size={16} color={BrandColors.pink.primary} />}
+                  icon={<Ionicons name="stop-circle-outline" size={15} color={BrandColors.pink.primary} />}
                   style={styles.endShiftBtn}
                 />
               </View>
@@ -520,75 +758,132 @@ export default function SellerDashboardScreen() {
             )}
           </Card>
 
-          {/* Sales Performance Cards */}
+          {/* 3. Recent Incentive Records (Paid / Unpaid) */}
           <View style={styles.sectionHeaderRow}>
-            <Text style={styles.sectionHeading}>{"Today's Overview"}</Text>
-            <TouchableOpacity onPress={() => router.push('/(seller)/reports' as any)} hitSlop={HitSlop.sm}>
-              <Text style={styles.viewAllLink}>My Report ›</Text>
+            <Text style={styles.sectionHeading}>Incentive Records</Text>
+            <TouchableOpacity onPress={() => router.push('/(seller)/incentives' as any)} hitSlop={HitSlop.sm}>
+              <Text style={styles.viewAllLink}>View All ›</Text>
             </TouchableOpacity>
           </View>
 
-          {loading ? (
-            <View style={styles.metricsGrid}>
-              <StatCardSkeleton />
-              <StatCardSkeleton />
+          <Card style={styles.incentiveCard}>
+            <View style={styles.incentiveHeaderRow}>
+              <View>
+                <Text style={styles.incentiveTitle}>Commission &amp; Payouts</Text>
+                <Text style={styles.incentiveRateSub}>
+                  Current rate: ₹{(ratePaise / 100).toFixed(2)} / packet
+                </Text>
+              </View>
+              <View
+                style={[
+                  styles.payoutStatusPill,
+                  incentiveOverallStatus === 'PAID'
+                    ? styles.payoutStatusPaid
+                    : incentiveOverallStatus === 'PARTIAL' || incentiveOverallStatus === 'PARTIALLY_PAID'
+                      ? styles.payoutStatusPartial
+                      : styles.payoutStatusUnpaid,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.payoutStatusText,
+                    {
+                      color:
+                        incentiveOverallStatus === 'PAID'
+                          ? '#15803D'
+                          : incentiveOverallStatus === 'PARTIAL' ||
+                              incentiveOverallStatus === 'PARTIALLY_PAID'
+                            ? '#B45309'
+                            : BrandColors.pink.primary,
+                    },
+                  ]}
+                >
+                  {incentiveOverallStatus === 'PARTIALLY_PAID' ? 'PARTIAL' : incentiveOverallStatus}
+                </Text>
+              </View>
             </View>
-          ) : (
-            <View style={styles.metricsGrid}>
-              <StatCard
-                title="Today's Sales"
-                value={formatRupees(data?.todaySalesPaise ?? data?.todaySalesAmountPaise ?? 0)}
-                icon={<Ionicons name="wallet-outline" size={20} color={BrandColors.pink.primary} />}
-                variant="pink"
-                changeLabel="Today"
-                onPress={() => router.push('/(seller)/sales' as any)}
-              />
-              <StatCard
-                title="Orders Booked"
-                value={String(data?.todayOrdersCount ?? 0)}
-                icon={<Ionicons name="receipt-outline" size={20} color={BrandColors.green.primary} />}
-                variant="green"
-                changeLabel="Today"
-                onPress={() => router.push('/(seller)/sales' as any)}
-              />
-            </View>
-          )}
 
-          {/* Monthly & Stock Overview */}
+            <View style={styles.incentiveMetricsStrip}>
+              <View style={styles.incentiveMetricCol}>
+                <Text style={styles.incentiveMetricLabel}>Total Earned</Text>
+                <Text style={styles.incentiveMetricVal}>{formatRupees(lifetimeEarnedPaise)}</Text>
+              </View>
+              <View style={styles.incentiveMetricDivider} />
+              <View style={styles.incentiveMetricCol}>
+                <Text style={styles.incentiveMetricLabel}>Paid</Text>
+                <Text style={[styles.incentiveMetricVal, { color: BrandColors.green.primary }]}>
+                  {formatRupees(paidPaise)}
+                </Text>
+              </View>
+              <View style={styles.incentiveMetricDivider} />
+              <View style={styles.incentiveMetricCol}>
+                <Text style={styles.incentiveMetricLabel}>Unpaid</Text>
+                <Text style={[styles.incentiveMetricVal, { color: BrandColors.pink.primary }]}>
+                  {formatRupees(pendingPaise)}
+                </Text>
+              </View>
+            </View>
+
+            {recentIncentiveRecords.length === 0 ? (
+              <Text style={styles.incentiveEmptyText}>
+                Confirmed sales commissions and payouts appear here.
+              </Text>
+            ) : (
+              <View style={styles.incentiveRecordList}>
+                {recentIncentiveRecords.map((rec) => (
+                  <Pressable
+                    key={rec.key}
+                    onPress={() => router.push('/(seller)/incentives' as any)}
+                    style={({ pressed }) => [styles.incentiveRecordRow, pressed && { opacity: 0.75 }]}
+                  >
+                    <View style={{ flex: 1, minWidth: 0, marginRight: Spacing.sm }}>
+                      <Text style={styles.incentiveRecordTitle} numberOfLines={1}>
+                        {rec.title}
+                      </Text>
+                      <Text style={styles.incentiveRecordSub} numberOfLines={1}>
+                        {rec.subtitle}
+                      </Text>
+                    </View>
+                    <View style={{ alignItems: 'flex-end', flexShrink: 0 }}>
+                      <Text style={styles.incentiveRecordAmt}>{formatRupees(rec.amountPaise)}</Text>
+                      <View
+                        style={[
+                          styles.recordStatusTag,
+                          rec.status === 'PAID'
+                            ? styles.payoutStatusPaid
+                            : rec.status === 'PARTIAL'
+                              ? styles.payoutStatusPartial
+                              : styles.payoutStatusUnpaid,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.recordStatusTagText,
+                            {
+                              color:
+                                rec.status === 'PAID'
+                                  ? '#15803D'
+                                  : rec.status === 'PARTIAL'
+                                    ? '#B45309'
+                                    : BrandColors.pink.primary,
+                            },
+                          ]}
+                        >
+                          {rec.status}
+                        </Text>
+                      </View>
+                    </View>
+                  </Pressable>
+                ))}
+              </View>
+            )}
+          </Card>
+
+          {/* 4. Recent Sales */}
           <View style={styles.sectionHeaderRow}>
-            <Text style={styles.sectionHeading}>Stock & Monthly</Text>
-          </View>
-
-          {loading ? (
-            <View style={styles.metricsGrid}>
-              <StatCardSkeleton />
-              <StatCardSkeleton />
-            </View>
-          ) : (
-            <View style={styles.metricsGrid}>
-              <StatCard
-                title="Monthly Sales"
-                value={formatRupees(data?.monthSalesPaise ?? 0)}
-                icon={<Ionicons name="trending-up-outline" size={20} color={BrandColors.pink.primary} />}
-                variant="default"
-                changeLabel="This month"
-                onPress={() => router.push('/(seller)/incentives' as any)}
-              />
-              <StatCard
-                title="Available Stock"
-                value={data?.lowStockCount ? `${data.lowStockCount} Low` : (data?.stockBalance ? `${data.stockBalance} Pkts` : '0 Pkts')}
-                icon={<Ionicons name="cube-outline" size={20} color={Colors.light.textSecondary} />}
-                variant={data?.lowStockCount ? 'pink' : 'default'}
-                changeLabel="Assigned stock"
-                onPress={() => router.push('/(seller)/inventory' as any)}
-                animate={false}
-              />
-            </View>
-          )}
-
-          {/* Recent Sales */}
-          <View style={styles.sectionHeaderRow}>
-            <Text style={styles.sectionHeading}>Recent Sales</Text>
+            <Text style={styles.sectionHeading}>
+              Recent Sales{preset !== 'all' ? ` (${activeRange.label})` : ''}
+            </Text>
             <TouchableOpacity onPress={() => router.push('/(seller)/sales' as any)} hitSlop={HitSlop.sm}>
               <Text style={styles.viewAllLink}>View All ›</Text>
             </TouchableOpacity>
@@ -597,7 +892,9 @@ export default function SellerDashboardScreen() {
           {recentSales.length === 0 ? (
             <Card style={{ padding: Spacing.md, marginBottom: Spacing.md }}>
               <Text style={{ fontSize: 13, color: Colors.light.textSecondary, textAlign: 'center' }}>
-                No recent sales yet. Tap New Sale to create one.
+                {preset === 'all'
+                  ? 'No sales recorded yet.'
+                  : `No sales recorded for ${activeRange.label}.`}
               </Text>
             </Card>
           ) : (
@@ -622,7 +919,7 @@ export default function SellerDashboardScreen() {
                     </Text>
                     <Badge
                       label={s.status === 'PENDING_APPROVAL' ? 'PENDING' : s.status}
-                      variant={s.status === 'CONFIRMED' ? 'ACTIVE' : s.status === 'REJECTED' ? 'danger' : 'warning'}
+                      variant={s.status === 'CONFIRMED' || s.status === 'COMPLETED' ? 'ACTIVE' : s.status === 'REJECTED' ? 'danger' : 'warning'}
                       size="sm"
                     />
                   </View>
@@ -630,38 +927,6 @@ export default function SellerDashboardScreen() {
               ))}
             </View>
           )}
-
-          {/* Field Quick Actions */}
-          <View style={styles.sectionHeaderRow}>
-            <Text style={styles.sectionHeading}>Quick Actions</Text>
-          </View>
-
-          <View style={styles.actionButtonsCol}>
-            <Button
-              title="New Sale"
-              onPress={() => handleProtectedFieldAction('/(seller)/sales/new', 'record new sales')}
-              variant="primary"
-              size="lg"
-              icon={<Ionicons name="cart" size={20} color="#FFFFFF" />}
-              style={styles.actionBtn}
-            />
-            <Button
-              title="Add New Shop"
-              onPress={() => handleProtectedFieldAction('/(seller)/customers/new', 'add new shops')}
-              variant="outline"
-              size="lg"
-              icon={<Ionicons name="person-add-outline" size={20} color={BrandColors.pink.primary} />}
-              style={styles.actionBtn}
-            />
-            <Button
-              title="Check Inventory & Stock"
-              onPress={() => router.push('/(seller)/inventory')}
-              variant="outline"
-              size="lg"
-              icon={<Ionicons name="layers-outline" size={20} color={BrandColors.pink.primary} />}
-              style={styles.actionBtn}
-            />
-          </View>
         </View>
       </ScrollView>
 
@@ -852,6 +1117,24 @@ export default function SellerDashboardScreen() {
         </View>
       )}
 
+      {/* Date Filter Modal for Overview Stat Cards */}
+      <DateRangeFilterModal
+        visible={filterModalOpen}
+        preset={preset}
+        customFromDateKey={customFromDateKey}
+        customToDateKey={customToDateKey}
+        defaultPreset="all"
+        presets={ADMIN_DATE_FILTER_PRESETS}
+        title="Filter Dashboard Stats"
+        subtitle="Filter by Today, 7 Days, This Month, All Time or Date Range"
+        onApply={(sel) => {
+          setPreset(sel.preset);
+          setCustomFromDateKey(sel.customFromDateKey);
+          setCustomToDateKey(sel.customToDateKey);
+        }}
+        onClose={() => setFilterModalOpen(false)}
+      />
+
       {/* Slide-out Mobile Navigation Drawer */}
       <MobileNavigationDrawer
         visible={menuOpen}
@@ -876,71 +1159,151 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.lg,
     paddingTop: Spacing.md,
   },
-  heroSalesCard: {
-    backgroundColor: BrandColors.pink.dark,
-    borderRadius: Radius.lg,
-    padding: Spacing.md,
-    marginBottom: Spacing.md,
-    ...Shadows.md,
-  },
-  heroSalesHeader: {
+  overviewHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: Spacing.md,
+    justifyContent: 'space-between',
+    marginBottom: Spacing.sm,
+    gap: Spacing.sm,
   },
-  heroSalesIconBox: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
-    backgroundColor: 'rgba(255,255,255,0.2)',
+  overviewTitleGroup: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    gap: Spacing.xs,
+    flex: 1,
+    minWidth: 0,
   },
-  heroSalesTitle: {
-    fontSize: 17,
+  activeFilterChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: Radius.full,
+    backgroundColor: BrandColors.pink.subtle,
+    borderWidth: 1,
+    borderColor: BrandColors.pink.border,
+    flexShrink: 1,
+  },
+  activeFilterChipText: {
+    fontSize: 11,
     fontWeight: '700',
-    color: '#FFFFFF',
+    color: BrandColors.pink.primary,
   },
-  heroSalesSub: {
-    fontSize: 12,
-    color: 'rgba(255,255,255,0.85)',
+  overviewRightActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    flexShrink: 0,
+  },
+  incentiveCard: {
+    padding: Spacing.md,
+    marginBottom: Spacing.lg,
+  },
+  incentiveHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: Spacing.sm,
+  },
+  incentiveTitle: {
+    ...Typography.bodyMedium,
+    fontWeight: '700',
+    color: Colors.light.heading,
+  },
+  incentiveRateSub: {
+    ...Typography.captionSm,
+    color: Colors.light.textMuted,
     marginTop: 1,
   },
-  heroSalesButtons: {
-    flexDirection: 'row',
-    gap: 10,
+  payoutStatusPill: {
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: Radius.full,
   },
-  heroNewSaleBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#FFFFFF',
-    minHeight: 44,
-    borderRadius: 999,
-    paddingHorizontal: 14,
+  payoutStatusPaid: {
+    backgroundColor: '#DCFCE7',
   },
-  heroNewSaleText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: BrandColors.pink.dark,
+  payoutStatusPartial: {
+    backgroundColor: '#FEF3C7',
   },
-  heroShiftBtn: {
-    flex: 1,
+  payoutStatusUnpaid: {
+    backgroundColor: BrandColors.pink.subtle,
+  },
+  payoutStatusText: {
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  incentiveMetricsStrip: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(255,255,255,0.16)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.45)',
-    minHeight: 44,
-    borderRadius: 999,
-    paddingHorizontal: 14,
+    backgroundColor: Colors.light.surfaceMuted,
+    borderRadius: Radius.md,
+    paddingVertical: Spacing.sm,
+    paddingHorizontal: Spacing.xs,
+    marginBottom: Spacing.sm,
   },
-  heroShiftText: {
-    fontSize: 14,
+  incentiveMetricCol: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  incentiveMetricDivider: {
+    width: 1,
+    height: 26,
+    backgroundColor: Colors.light.border,
+  },
+  incentiveMetricLabel: {
+    ...Typography.captionSm,
+    color: Colors.light.textMuted,
+  },
+  incentiveMetricVal: {
+    ...Typography.bodySmall,
     fontWeight: '700',
-    color: '#FFFFFF',
+    color: Colors.light.textPrimary,
+    marginTop: 2,
+  },
+  incentiveRecordList: {
+    borderTopWidth: 1,
+    borderTopColor: Colors.light.borderSubtle,
+    paddingTop: Spacing.xs,
+    gap: Spacing.xs,
+  },
+  incentiveRecordRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 6,
+  },
+  incentiveRecordTitle: {
+    ...Typography.bodySmall,
+    fontWeight: '600',
+    color: Colors.light.heading,
+  },
+  incentiveRecordSub: {
+    ...Typography.captionSm,
+    color: Colors.light.textMuted,
+    marginTop: 1,
+  },
+  incentiveRecordAmt: {
+    ...Typography.bodySmall,
+    fontWeight: '700',
+    color: Colors.light.textPrimary,
+  },
+  recordStatusTag: {
+    marginTop: 2,
+    paddingHorizontal: 7,
+    paddingVertical: 1,
+    borderRadius: Radius.full,
+  },
+  recordStatusTagText: {
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  incentiveEmptyText: {
+    ...Typography.caption,
+    color: Colors.light.textMuted,
+    textAlign: 'center',
+    paddingVertical: Spacing.xs,
   },
   viewAllLink: {
     fontSize: 13,
@@ -1047,16 +1410,14 @@ const styles = StyleSheet.create({
     marginBottom: Spacing.md,
   },
   metricsGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
     gap: Spacing.md,
     marginBottom: Spacing.xl,
+    width: '100%',
   },
-  actionButtonsCol: {
-    gap: Spacing.sm,
-  },
-  actionBtn: {
-    marginBottom: Spacing.xs,
+  metricsRow: {
+    flexDirection: 'row',
+    gap: Spacing.md,
+    width: '100%',
   },
   modalOverlay: {
     flex: 1,

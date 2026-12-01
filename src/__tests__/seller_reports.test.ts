@@ -271,6 +271,14 @@ describe('Seller Activity Report Filters, Fallback Composition & UI Contracts', 
 
     const sellerHome = readSource('src/app/(seller)/index.tsx');
     assert.match(sellerHome, /\/\(seller\)\/reports/);
+    assert.match(sellerHome, /AttendanceFilterButton/);
+    assert.match(sellerHome, /DateRangeFilterModal/);
+    assert.match(sellerHome, /ADMIN_DATE_FILTER_PRESETS/);
+    assert.match(sellerHome, /metricsRow/);
+    assert.match(sellerHome, /Incentive Records/);
+    assert.match(sellerHome, /recentIncentiveRecords/);
+    assert.doesNotMatch(sellerHome, /My Field Sales/);
+    assert.doesNotMatch(sellerHome, /Quick Actions/);
 
     const sellerProfile = readSource('src/app/(seller)/profile/index.tsx');
     assert.match(sellerProfile, /\/\(seller\)\/reports/);
