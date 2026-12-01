@@ -169,7 +169,7 @@ export function RemittanceActionModal({
 
             {/* Date selection (Today / Yesterday / YYYY-MM-DD) */}
             <Text style={styles.fieldLabel}>
-              {isReceive ? 'Payment Received Date' : 'Payment Sent Date'}
+              {isReceive ? 'Payment Received Date' : 'Date Deposited / Handed to Office'}
             </Text>
             <View style={styles.quickDateRow}>
               <TouchableOpacity
@@ -215,14 +215,14 @@ export function RemittanceActionModal({
               label={
                 isReceive
                   ? 'Company Receipt Remark (Optional)'
-                  : 'Remittance Remark (Recommended for Cash)'
+                  : 'Deposit / Handover Note (For Cash or UPI)'
               }
               value={remark}
               onChangeText={setRemark}
               placeholder={
                 isReceive
                   ? 'e.g. Received in FemmeFlo SBI / HQ Cash counter'
-                  : 'e.g. Cash handed to office / Deposited / UPI ref'
+                  : 'e.g. Cash handed to office / Bank transfer / UPI ref'
               }
               multiline
               numberOfLines={2}
@@ -246,7 +246,9 @@ export function RemittanceActionModal({
                     ? selectedCount > 1
                       ? `Complete (${selectedCount})`
                       : 'Confirm Received & Complete'
-                    : 'Mark Sent to FemmeFlo'
+                    : sellerSentAt
+                    ? 'Update Deposit Note'
+                    : 'Confirm Deposited to Office'
                 }
                 variant={isReceive ? 'admin' : 'primary'}
                 onPress={handleConfirm}

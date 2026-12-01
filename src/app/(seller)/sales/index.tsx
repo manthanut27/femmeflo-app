@@ -3,6 +3,7 @@ import { useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   DeviceEventEmitter,
   FlatList,
   Platform,
@@ -21,6 +22,7 @@ import type { PaginationMeta, SaleItem, SellerDashboardData, SellerReportPreset 
 import { AttendanceFilterButton } from '@/components/common/AttendanceFilterModal';
 import { DateRangeFilterModal } from '@/components/common/DateRangeFilterModal';
 import { PdfPreviewModal } from '@/components/common/PdfPreviewModal';
+import { RemittanceActionModal } from '@/components/sales/RemittanceActionModal';
 import { Badge } from '@/components/ui/Badge';
 import { Card } from '@/components/ui/Card';
 import { EmptyState } from '@/components/ui/EmptyState';
@@ -36,7 +38,7 @@ const STATUS_FILTERS: Array<{ label: string; value: string | null }> = [
   { label: 'Confirmed', value: 'CONFIRMED' },
   { label: 'Completed', value: 'COMPLETED' },
   { label: 'Unpaid Bills', value: 'PAYMENT_PENDING' },
-  { label: 'Waiting for Approval', value: 'PENDING_APPROVAL' },
+  { label: 'Approval Pending', value: 'PENDING_APPROVAL' },
   { label: 'Rejected', value: 'REJECTED' },
 ];
 
@@ -71,6 +73,8 @@ export default function SalesListScreen() {
     filename: string;
     title: string;
   } | null>(null);
+  const [remittanceSale, setRemittanceSale] = useState<SaleItem | null>(null);
+  const [isSubmittingRemittance, setIsSubmittingRemittance] = useState(false);
 
   const handleOpenInvoice = (sale: SaleItem) => {
     const targetInvoiceId = sale.invoice?.id || sale.id;
@@ -169,6 +173,29 @@ export default function SalesListScreen() {
     loadSales(1, false);
   }, [loadSales]);
 
+  const handleSubmitRemittance = async ({ remark, dateStr }: { remark?: string; dateStr: string }) => {
+    if (!remittanceSale || isSubmittingRemittance) return;
+    setIsSubmittingRemittance(true);
+    try {
+      await sellerApi.markPaymentSent(remittanceSale.id, {
+        remark,
+        sentAt: dateStr,
+      });
+      const shopLabel = remittanceSale.customer?.shopName || 'this order';
+      setRemittanceSale(null);
+      DeviceEventEmitter.emit('SALES_SYNC', { saleId: remittanceSale.id, action: 'PAYMENT_SENT' });
+      Alert.alert(
+        'Deposit Recorded',
+        `Office Admin can now verify your payment handover for ${shopLabel} and mark the order completed.`
+      );
+      loadSales(1, false);
+    } catch (err: any) {
+      Alert.alert('Deposit Update Failed', err?.message || 'Could not record payment deposit.');
+    } finally {
+      setIsSubmittingRemittance(false);
+    }
+  };
+
   useRealtimeSync(['SALE_STATUS_UPDATE', 'APPROVAL_UPDATE'], () => loadSales(1, false));
 
   const onEndReached = () => {
@@ -227,9 +254,108 @@ export default function SalesListScreen() {
     };
   }, [sales]);
 
+  const renderOrderActions = (item: SaleItem) => {
+    const canShowInvoice =
+      item.status === 'CONFIRMED' ||
+      item.status === 'COMPLETED' ||
+      (item.status as string) === 'APPROVED';
+    const canCollectPayment = item.paymentMode === 'PENDING' && item.status !== 'REJECTED';
+    const isRejectedSale = item.status === 'REJECTED';
+    const canDepositToOffice =
+      item.status === 'CONFIRMED' && (item.paymentMode === 'CASH' || item.paymentMode === 'BANK');
+
+    if (!canShowInvoice && !canCollectPayment && !isRejectedSale && !canDepositToOffice) {
+      return null;
+    }
+
+    const depositLabel = item.paymentSentAt
+      ? 'Deposited • Edit Note'
+      : item.paymentMode === 'CASH'
+        ? 'Deposit Cash'
+        : 'Deposit Payment';
+
+    return (
+      <View style={styles.cardActionsRow}>
+        {canShowInvoice ? (
+          <Pressable
+            style={({ pressed }) => [styles.invoiceChipBtn, pressed && styles.actionBtnPressed]}
+            onPress={(e) => {
+              e.stopPropagation?.();
+              handleOpenInvoice(item);
+            }}
+            hitSlop={HitSlop.sm}
+            accessibilityRole="button"
+            accessibilityLabel={`Preview and share tax invoice for ${item.customer?.shopName || 'order'}`}
+          >
+            <Ionicons name="document-text-outline" size={14} color={BrandColors.pink.primary} />
+            <Text style={styles.invoiceChipBtnText}>Tax Invoice</Text>
+          </Pressable>
+        ) : null}
+
+        {canDepositToOffice ? (
+          <Pressable
+            style={({ pressed }) => [
+              item.paymentSentAt ? styles.depositedPillBtn : styles.depositPillBtn,
+              pressed && styles.actionBtnPressed,
+            ]}
+            onPress={(e) => {
+              e.stopPropagation?.();
+              setRemittanceSale(item);
+            }}
+            hitSlop={HitSlop.sm}
+            accessibilityRole="button"
+            accessibilityLabel={`${depositLabel} for ${item.customer?.shopName || 'order'}`}
+          >
+            <Ionicons
+              name={item.paymentSentAt ? 'checkmark-circle-outline' : 'wallet-outline'}
+              size={14}
+              color={item.paymentSentAt ? '#1D4ED8' : '#B45309'}
+            />
+            <Text style={item.paymentSentAt ? styles.depositedPillText : styles.depositPillText}>
+              {depositLabel}
+            </Text>
+          </Pressable>
+        ) : null}
+
+        {canCollectPayment ? (
+          <Pressable
+            style={({ pressed }) => [styles.uncollectedPill, pressed && styles.actionBtnPressed]}
+            onPress={(e) => {
+              e.stopPropagation?.();
+              router.push(`/(seller)/sales/${item.id}` as any);
+            }}
+            hitSlop={HitSlop.sm}
+            accessibilityRole="button"
+            accessibilityLabel={`Collect payment for ${item.customer?.shopName || 'order'}`}
+          >
+            <Ionicons name="cash-outline" size={14} color="#B45309" />
+            <Text style={styles.uncollectedPillText}>Collect Payment</Text>
+          </Pressable>
+        ) : null}
+
+        {isRejectedSale ? (
+          <Pressable
+            style={({ pressed }) => [styles.revisePricePill, pressed && styles.actionBtnPressed]}
+            onPress={(e) => {
+              e.stopPropagation?.();
+              router.push(`/(seller)/sales/${item.id}` as any);
+            }}
+            hitSlop={HitSlop.sm}
+            accessibilityRole="button"
+            accessibilityLabel={`Edit and resubmit price for ${item.customer?.shopName || 'order'}`}
+          >
+            <Ionicons name="create-outline" size={14} color="#9F1239" />
+            <Text style={styles.revisePricePillText}>Edit & Resubmit Price</Text>
+          </Pressable>
+        ) : null}
+      </View>
+    );
+  };
+
   const renderTransactionItem = ({ item }: { item: SaleItem }) => {
     const totalAmount = item.totalAmountPaise ?? item.totalPaise ?? 0;
     const packets = item.quantity ?? item.packetCount ?? 0;
+    const actionsRow = renderOrderActions(item);
 
     return (
       <Card
@@ -246,63 +372,51 @@ export default function SalesListScreen() {
               #{item.saleNumber || item.id.slice(0, 8)} • {formatDateIST(item.createdAt, 'short')}
             </Text>
           </View>
-          <Badge label={item.status} variant={item.status as any} />
+          <View style={styles.cardHeaderRight}>
+            <Text style={styles.amountTextTop}>{formatCurrencyINR(totalAmount)}</Text>
+            <Badge label={item.status} variant={item.status as any} size="sm" />
+          </View>
         </View>
 
         {/* Customer Feedback if present */}
         {item.customerFeedback ? (
           <View style={styles.feedbackSnippet}>
-            <Ionicons name="chatbubble-ellipses" size={12} color={BrandColors.pink.primary} style={{ marginRight: 4 }} />
-            <Text style={styles.feedbackSnippetText} numberOfLines={1}>
+            <Ionicons name="chatbubble-ellipses" size={12} color={BrandColors.pink.primary} style={{ marginRight: 5 }} />
+            <Text style={styles.feedbackSnippetText} numberOfLines={2}>
               &ldquo;{item.customerFeedback}&rdquo;
             </Text>
           </View>
         ) : null}
 
-        <View style={styles.cardFooter}>
-          <View style={styles.leftFooter}>
-            <Text style={styles.packetText}>{packets} packets</Text>
-            <Badge label={item.paymentMode} variant={item.paymentMode as any} size="sm" showDot={false} />
-            {item.paymentMode === 'PENDING' && item.status !== 'REJECTED' && (
-              <View style={styles.uncollectedPill}>
-                <Text style={styles.uncollectedPillText}>Collect ›</Text>
-              </View>
-            )}
-            {item.status === 'REJECTED' && (
-              <View style={styles.revisePricePill}>
-                <Text style={styles.revisePricePillText}>Revise Price ›</Text>
-              </View>
-            )}
-            {(item.status === 'CONFIRMED' || item.status === 'COMPLETED' || (item.status as string) === 'APPROVED') && (
-              <Pressable
-                style={styles.invoiceChipBtn}
-                onPress={(e) => {
-                  e.stopPropagation?.();
-                  handleOpenInvoice(item);
-                }}
-                hitSlop={HitSlop.sm}
-                accessibilityRole="button"
-                accessibilityLabel={`Preview and share tax invoice for ${item.customer?.shopName || 'order'}`}
-              >
-                <Ionicons name="document-text-outline" size={12} color={BrandColors.pink.primary} />
-                <Text style={styles.invoiceChipBtnText}>Tax Invoice</Text>
-              </Pressable>
-            )}
-            {item.status === 'CONFIRMED' && (item.paymentMode === 'CASH' || item.paymentMode === 'BANK') ? (
-              <View style={{
-                paddingHorizontal: 7,
-                paddingVertical: 3,
-                borderRadius: 999,
-                backgroundColor: item.paymentSentAt ? '#DBEAFE' : '#FFF7ED',
-              }}>
-                <Text style={{ fontSize: 10, fontWeight: '700', color: item.paymentSentAt ? '#1D4ED8' : '#C2410C' }}>
-                  {item.paymentSentAt ? 'Sent to Co. ›' : 'Send to Co. ›'}
-                </Text>
-              </View>
-            ) : null}
+        {item.status === 'CONFIRMED' && item.paymentSentAt ? (
+          <View style={styles.paymentSentBanner}>
+            <Ionicons name="time-outline" size={13} color="#1D4ED8" />
+            <Text style={styles.paymentSentBannerText} numberOfLines={1}>
+              Deposited on {formatDateIST(item.paymentSentAt, 'short')} • Waiting Admin confirm
+            </Text>
           </View>
-          <Text style={styles.amountText}>{formatCurrencyINR(totalAmount)}</Text>
+        ) : null}
+
+        <View style={styles.cardFooterMetaRow}>
+          <View style={styles.leftFooter}>
+            <View style={styles.packetBadge}>
+              <Ionicons name="cube-outline" size={12} color={Colors.light.textSecondary} />
+              <Text style={styles.packetText}>{packets} pkts</Text>
+            </View>
+            <Badge
+              label={item.paymentMode === 'BANK' ? 'UPI / BANK' : item.paymentMode}
+              variant={item.paymentMode as any}
+              size="sm"
+              showDot={false}
+            />
+          </View>
+          <View style={styles.detailsHintRow}>
+            <Text style={styles.detailsHintText}>Order Details</Text>
+            <Ionicons name="chevron-forward" size={13} color={Colors.light.textMuted} />
+          </View>
         </View>
+
+        {actionsRow}
       </Card>
     );
   };
@@ -560,6 +674,7 @@ export default function SalesListScreen() {
                       <View style={styles.dayExpandedList}>
                         {group.sales.map((item) => {
                           const totalAmt = item.totalAmountPaise ?? item.totalPaise ?? 0;
+                          const dailyActionsRow = renderOrderActions(item);
                           return (
                             <Card
                               key={item.id}
@@ -567,49 +682,17 @@ export default function SalesListScreen() {
                               style={styles.daySaleCard}
                             >
                               <View style={styles.cardHeader}>
-                                <View style={{ flex: 1 }}>
+                                <View style={styles.customerInfo}>
                                   <Text style={styles.customerName} numberOfLines={1}>
                                     {item.customer?.shopName || 'Retail Customer'}
                                   </Text>
                                   <Text style={styles.orderNumber}>
-                                    #{item.saleNumber || item.id.slice(0, 8)} · {item.quantity || item.packetCount || 1} pkts
+                                    #{item.saleNumber || item.id.slice(0, 8)} • {item.quantity || item.packetCount || 1} pkts
                                   </Text>
                                 </View>
-                                <View style={{ alignItems: 'flex-end' }}>
-                                  <Text style={styles.amountText}>{formatCurrencyINR(totalAmt)}</Text>
-                                  <Badge label={item.paymentMode} variant={item.paymentMode as any} size="sm" showDot={false} />
-            {item.paymentMode === 'PENDING' && item.status !== 'REJECTED' && (
-              <View style={styles.uncollectedPill}>
-                <Text style={styles.uncollectedPillText}>Collect ›</Text>
-              </View>
-            )}
-            {item.status === 'REJECTED' && (
-              <View style={styles.revisePricePill}>
-                <Text style={styles.revisePricePillText}>Revise Price ›</Text>
-              </View>
-            )}
-            {(item.status === 'CONFIRMED' || item.status === 'COMPLETED' || (item.status as string) === 'APPROVED') && (
-              <Pressable
-                style={[styles.invoiceChipBtn, { marginTop: 4 }]}
-                onPress={(e) => {
-                  e.stopPropagation?.();
-                  handleOpenInvoice(item);
-                }}
-                hitSlop={HitSlop.sm}
-                accessibilityRole="button"
-                accessibilityLabel={`Preview and share tax invoice for ${item.customer?.shopName || 'order'}`}
-              >
-                <Ionicons name="document-text-outline" size={12} color={BrandColors.pink.primary} />
-                <Text style={styles.invoiceChipBtnText}>Tax Invoice</Text>
-              </Pressable>
-            )}
-            {item.status === 'COMPLETED' ? (
-              <Badge label="COMPLETED" variant="COMPLETED" size="sm" showDot={false} />
-            ) : item.status === 'CONFIRMED' && (item.paymentMode === 'CASH' || item.paymentMode === 'BANK') ? (
-              <Text style={{ fontSize: 10, fontWeight: '700', color: item.paymentSentAt ? '#1D4ED8' : '#C2410C', marginTop: 3 }}>
-                {item.paymentSentAt ? 'Sent to Co.' : 'Tap to Send Cash/Pay ›'}
-              </Text>
-            ) : null}
+                                <View style={styles.cardHeaderRight}>
+                                  <Text style={styles.amountTextTop}>{formatCurrencyINR(totalAmt)}</Text>
+                                  <Badge label={item.status} variant={item.status as any} size="sm" />
                                 </View>
                               </View>
 
@@ -622,6 +705,21 @@ export default function SalesListScreen() {
                                   </Text>
                                 </View>
                               ) : null}
+
+                              <View style={[styles.cardFooterMetaRow, { marginTop: Spacing.xs }]}>
+                                <Badge
+                                  label={item.paymentMode === 'BANK' ? 'UPI / BANK' : item.paymentMode}
+                                  variant={item.paymentMode as any}
+                                  size="sm"
+                                  showDot={false}
+                                />
+                                <View style={styles.detailsHintRow}>
+                                  <Text style={styles.detailsHintText}>Order Details</Text>
+                                  <Ionicons name="chevron-forward" size={13} color={Colors.light.textMuted} />
+                                </View>
+                              </View>
+
+                              {dailyActionsRow}
                             </Card>
                           );
                         })}
@@ -720,6 +818,32 @@ export default function SalesListScreen() {
         filename={pdfPreview?.filename}
         title={pdfPreview?.title}
         onClose={() => setPdfPreview(null)}
+      />
+
+      {/* Deposit Cash / Payment to Office Modal */}
+      <RemittanceActionModal
+        visible={remittanceSale !== null}
+        mode="SELLER_SEND"
+        title={
+          remittanceSale?.paymentSentAt
+            ? 'Update Payment Deposit Note'
+            : remittanceSale?.paymentMode === 'CASH'
+              ? 'Deposit Cash to FemmeFlo Office'
+              : 'Record Payment Sent to Office'
+        }
+        subtitle={`Order for ${remittanceSale?.customer?.shopName || 'Retail Store'} (#${
+          remittanceSale?.saleNumber || remittanceSale?.id?.slice(0, 8) || ''
+        })`}
+        totalAmountPaise={remittanceSale?.totalAmountPaise ?? remittanceSale?.totalPaise ?? 0}
+        packetCount={remittanceSale?.packetCount ?? remittanceSale?.quantity ?? 0}
+        paymentModeLabel={remittanceSale?.paymentMode === 'BANK' ? 'UPI / BANK' : remittanceSale?.paymentMode}
+        sellerSentAt={remittanceSale?.paymentSentAt}
+        initialRemark={remittanceSale?.paymentSentRemark || ''}
+        loading={isSubmittingRemittance}
+        onClose={() => {
+          if (!isSubmittingRemittance) setRemittanceSale(null);
+        }}
+        onSubmit={handleSubmitRemittance}
       />
     </View>
   );
@@ -918,29 +1042,35 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   uncollectedPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
     backgroundColor: '#FEF3C7',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: Radius.full,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: Radius.md,
     borderWidth: 1,
     borderColor: '#FDE68A',
   },
   uncollectedPillText: {
-    fontSize: 10,
-    fontWeight: '800',
+    fontSize: 12,
+    fontWeight: '700',
     color: '#B45309',
   },
   revisePricePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
     backgroundColor: '#FFE4E6',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: Radius.full,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: Radius.md,
     borderWidth: 1,
     borderColor: '#FDA4AF',
   },
   revisePricePillText: {
-    fontSize: 10,
-    fontWeight: '800',
+    fontSize: 12,
+    fontWeight: '700',
     color: '#9F1239',
   },
   paymentSummaryCard: {
@@ -1147,7 +1277,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
-    marginBottom: Spacing.sm,
+    marginBottom: Spacing.xs,
+  },
+  cardHeaderRight: {
+    alignItems: 'flex-end',
+    gap: 4,
+    flexShrink: 0,
   },
   customerInfo: {
     flex: 1,
@@ -1167,17 +1302,36 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#FFF1F2',
-    padding: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
     borderRadius: Radius.sm,
     marginBottom: Spacing.xs,
   },
   feedbackSnippetText: {
-    fontSize: 11,
+    fontSize: 12,
     fontStyle: 'italic',
     color: '#334155',
     flex: 1,
   },
-  cardFooter: {
+  paymentSentBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+    borderRadius: Radius.sm,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    marginBottom: Spacing.xs,
+  },
+  paymentSentBannerText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: '#1E40AF',
+    flex: 1,
+  },
+  cardFooterMetaRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
@@ -1188,17 +1342,80 @@ const styles = StyleSheet.create({
   leftFooter: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: Spacing.sm,
+    gap: Spacing.xs,
+  },
+  packetBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#F8FAFC',
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: Radius.sm,
+    borderWidth: 1,
+    borderColor: Colors.light.borderSubtle,
   },
   packetText: {
     ...Typography.caption,
     fontWeight: '600',
     color: Colors.light.text,
   },
-  amountText: {
-    ...Typography.bodyMedium,
-    fontWeight: '700',
+  amountTextTop: {
+    fontSize: 16,
+    fontWeight: '800',
     color: BrandColors.green.primary,
+  },
+  detailsHintRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
+  detailsHintText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: Colors.light.textMuted,
+  },
+  cardActionsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: Spacing.xs,
+    marginTop: Spacing.sm,
+  },
+  actionBtnPressed: {
+    opacity: 0.78,
+  },
+  depositPillBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: Radius.md,
+    backgroundColor: '#FFF7ED',
+    borderWidth: 1,
+    borderColor: '#FDBA74',
+  },
+  depositPillText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#B45309',
+  },
+  depositedPillBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: Radius.md,
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+  },
+  depositedPillText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#1D4ED8',
   },
   addButton: {
     backgroundColor: BrandColors.pink.primary,
@@ -1225,16 +1442,16 @@ const styles = StyleSheet.create({
   invoiceChipBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: Radius.sm,
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: Radius.md,
     backgroundColor: '#FFF1F2',
     borderWidth: 1,
     borderColor: '#FECDD3',
   },
   invoiceChipBtnText: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '700',
     color: BrandColors.pink.primary,
   },

@@ -181,7 +181,7 @@ export function SalesOrderCard({
           <Ionicons name="send" size={14} color="#1D4ED8" />
           <View style={{ flex: 1 }}>
             <Text style={styles.sentRemitTitle}>
-              Seller Sent to Co. {item.paymentSentAt ? `• ${formatDateTimeIST(item.paymentSentAt)}` : ''}
+              Seller Deposited to Office {item.paymentSentAt ? `• ${formatDateTimeIST(item.paymentSentAt)}` : ''}
             </Text>
             {item.paymentSentRemark ? (
               <Text style={styles.remitSubText} numberOfLines={2}>

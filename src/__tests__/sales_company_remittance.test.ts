@@ -57,6 +57,15 @@ describe('Sales Company Remittance & Bulk Complete Contracts', () => {
     const sellerDetailSrc = fs.readFileSync(path.join(appRoot, 'src/app/(seller)/sales/[id].tsx'), 'utf8');
     assert.ok(sellerDetailSrc.includes('Mark Payment Sent to Company'));
     assert.ok(sellerDetailSrc.includes('Amount Received in FemmeFlo Account'));
+
+    const sellerSalesListSrc = fs.readFileSync(path.join(appRoot, 'src/app/(seller)/sales/index.tsx'), 'utf8');
+    assert.ok(sellerSalesListSrc.includes('Deposit Cash'));
+    assert.ok(sellerSalesListSrc.includes('Deposit Payment'));
+    assert.ok(sellerSalesListSrc.includes('Collect Payment'));
+    assert.ok(sellerSalesListSrc.includes('<RemittanceActionModal'));
+    assert.ok(!sellerSalesListSrc.includes('Send to Co.'));
+    assert.ok(!sellerSalesListSrc.includes('Sent to Co.'));
+    assert.ok(!orderCardSrc.includes('Sent to Co.'));
   });
 
   it('keeps server settled status queries inclusive of both CONFIRMED and COMPLETED', () => {
