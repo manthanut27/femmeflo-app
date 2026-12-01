@@ -1,6 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import * as ImagePicker from 'expo-image-picker';
-import * as LocalAuthentication from 'expo-local-authentication';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -14,9 +13,10 @@ import {
   Text,
   View,
 } from 'react-native';
+import { sellerApi } from '@/api/seller';
 import { Button } from '@/components/ui/Button';
 import { BrandColors, Colors, Radius, Shadows, Spacing } from '@/constants/theme';
-import { compressImage } from '@/utils/imageUtils';
+import { compressImage, imageAssetToDataUrl } from '@/utils/imageUtils';
 import {
   validateCapturedFaceFrame,
   type FrameValidationInput,
@@ -106,16 +106,20 @@ export interface FaceVerificationResult {
   facePhoto: string;
   faceConfidence: number;
   faceMethod: string;
+  faceVerificationToken?: string;
+  matched?: boolean;
+  noReferenceRegistered?: boolean;
 }
 
 export interface FaceVerificationModalProps {
   visible: boolean;
-  mode: 'START' | 'END' | 'REGISTER' | 'APP_OPEN';
+  mode: 'START' | 'END';
   userName?: string;
   userRole?: string;
   autoLaunch?: boolean;
   onClose: () => void;
   onVerified: (result: FaceVerificationResult) => void;
+  onBackupFallback?: () => void;
 }
 
 type VerificationStep =
@@ -134,12 +138,13 @@ export function FaceVerificationModal({
   autoLaunch = true,
   onClose,
   onVerified,
+  onBackupFallback,
 }: FaceVerificationModalProps) {
   const [step, setStep] = useState<VerificationStep>('INITIALIZING');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [matchStatusLabel, setMatchStatusLabel] = useState<string>('Face Verified! ✓');
   const [capturedPhotoUri, setCapturedPhotoUri] = useState<string | null>(null);
   const [scanProgress, setScanProgress] = useState(0);
-  const [hasDeviceBiometric, setHasDeviceBiometric] = useState(false);
   const [cameraReady, setCameraReady] = useState(false);
   const [fillLightOn, setFillLightOn] = useState(false);
 
@@ -164,8 +169,7 @@ export function FaceVerificationModal({
     visibleRef.current = visible;
   }, [visible]);
 
-  // Only allow fallback skip on END shift, never on START, REGISTER, or APP_OPEN
-  const isStart = mode === 'START' || mode === 'REGISTER' || mode === 'APP_OPEN';
+  const isStart = mode === 'START';
 
   const expoCameraMod = getExpoCameraModule();
   const LiveCameraView = expoCameraMod?.CameraView ?? null;
@@ -256,23 +260,11 @@ export function FaceVerificationModal({
     if (visible) {
       isVerifiedDispatchedRef.current = false;
       captureInFlightRef.current = false;
+      setMatchStatusLabel('Face Verified! ✓');
       scanAnim.setValue(0);
       pulseAnim.setValue(1);
 
-      if (Platform.OS !== 'web') {
-        Promise.all([
-          LocalAuthentication.hasHardwareAsync().catch(() => false),
-          LocalAuthentication.isEnrolledAsync().catch(() => false),
-        ])
-          .then(([hw, enrolled]) => {
-            setHasDeviceBiometric(Boolean(hw && enrolled));
-          })
-          .catch(() => setHasDeviceBiometric(false));
-      }
-
-      if (autoLaunch) {
-        startAutoScanner();
-      } else if (getExpoCameraModule()) {
+      if (autoLaunch || getExpoCameraModule()) {
         startAutoScanner();
       } else {
         setStep('FALLBACK_READY');
@@ -317,7 +309,54 @@ export function FaceVerificationModal({
     );
   }, [clearTimers]);
 
-  // Silently capture real frame from the live front camera once aligned and verify brightness/detail
+  const verifyCapturedPhotoWithServer = useCallback(
+    async (previewUri: string, base64Payload?: string | null) => {
+      stopScanAnimation();
+      setCapturedPhotoUri(previewUri);
+      setStep('CAPTURING');
+
+      const dataUrl = await imageAssetToDataUrl(previewUri, base64Payload);
+      if (!dataUrl) {
+        setCapturedPhotoUri(null);
+        setStep('ERROR');
+        setErrorMessage('Could not encode camera image. Please try scanning again.');
+        return;
+      }
+
+      const verifyRes = await sellerApi.verifyShiftFace({
+        facePhoto: dataUrl,
+        purpose: mode === 'END' ? 'END' : 'START',
+      });
+
+      if (!visibleRef.current) return;
+
+      setScanProgress(100);
+      setMatchStatusLabel(
+        verifyRes.matched
+          ? `Face Matched (${Math.round((verifyRes.confidence ?? 0.9) * 100)}%) ✓`
+          : 'Selfie Verified ✓'
+      );
+      setStep('VERIFIED');
+
+      verificationTimerRef.current = setTimeout(() => {
+        if (isVerifiedDispatchedRef.current || !visibleRef.current) return;
+        isVerifiedDispatchedRef.current = true;
+
+        onVerifiedRef.current({
+          faceVerified: Boolean(verifyRes.verified),
+          facePhoto: verifyRes.photoUrl || previewUri,
+          faceConfidence: verifyRes.confidence ?? 0,
+          faceMethod: verifyRes.method || 'FACE_MATCH_VERIFIED',
+          faceVerificationToken: verifyRes.verificationToken,
+          matched: verifyRes.matched,
+          noReferenceRegistered: verifyRes.noReferenceRegistered,
+        });
+      }, 550);
+    },
+    [mode, stopScanAnimation]
+  );
+
+  // Silently capture real frame from the live front camera once aligned and verify brightness/detail + real server face match
   const captureLiveFrameSilently = useCallback(async () => {
     if (captureInFlightRef.current || isVerifiedDispatchedRef.current || !visibleRef.current) {
       return;
@@ -360,35 +399,29 @@ export function FaceVerificationModal({
         return;
       }
 
-      const compressed = await compressImage(photo.uri).catch(() => ({ uri: photo.uri }));
+      const compressed = await compressImage(photo.uri, { maxWidth: 800, maxHeight: 800, quality: 0.7 }).catch(
+        () => ({ uri: photo.uri })
+      );
       if (!visibleRef.current) return;
 
-      stopScanAnimation();
-      setCapturedPhotoUri(compressed.uri);
-      setScanProgress(100);
-      setStep('VERIFIED');
-
-      verificationTimerRef.current = setTimeout(() => {
-        if (isVerifiedDispatchedRef.current || !visibleRef.current) return;
-        isVerifiedDispatchedRef.current = true;
-
-        onVerifiedRef.current({
-          faceVerified: true,
-          facePhoto: compressed.uri,
-          faceConfidence: mode === 'REGISTER' ? 0.99 : 0.98,
-          faceMethod: mode === 'REGISTER' ? 'FACE_ID_ENROLLED' : 'FACE_ID_BIOMETRIC',
-        });
-      }, 550);
-    } catch (err) {
-      console.warn('[FaceVerification] Auto-scan capture failed:', err);
+      await verifyCapturedPhotoWithServer(
+        compressed.uri,
+        compressed.uri.startsWith('data:image/') ? compressed.uri : photo.base64
+      );
+    } catch (err: any) {
+      console.warn('[FaceVerification] Auto-scan verification failed:', err);
       if (!visibleRef.current) return;
       stopScanAnimation();
+      setCapturedPhotoUri(null);
       setStep('ERROR');
-      setErrorMessage('Face scan did not complete. Hold your phone steady in good light and try again.');
+      setErrorMessage(
+        err?.message ||
+          'Face verification failed. Hold your phone steady in clear light or use Backup Verification.'
+      );
     } finally {
       captureInFlightRef.current = false;
     }
-  }, [mode, stopScanAnimation]);
+  }, [stopScanAnimation, verifyCapturedPhotoWithServer]);
 
   // Animate live laser scanner + automatic scan progress after auto-exposure settles
   useEffect(() => {
@@ -519,18 +552,7 @@ export function FaceVerificationModal({
           setErrorMessage(frameCheck.reason || 'Selected image is too dark or blank.');
           return;
         }
-        setCapturedPhotoUri(webAsset.uri);
-        setStep('VERIFIED');
-        verificationTimerRef.current = setTimeout(() => {
-          if (isVerifiedDispatchedRef.current) return;
-          isVerifiedDispatchedRef.current = true;
-          onVerifiedRef.current({
-            faceVerified: true,
-            facePhoto: webAsset.uri,
-            faceConfidence: mode === 'REGISTER' ? 0.99 : 0.98,
-            faceMethod: mode === 'REGISTER' ? 'FACE_ID_ENROLLED' : 'FACE_ID_BIOMETRIC',
-          });
-        }, 550);
+        await verifyCapturedPhotoWithServer(webAsset.uri, webAsset.base64);
         return;
       }
 
@@ -567,84 +589,30 @@ export function FaceVerificationModal({
         return;
       }
 
-      const compressed = await compressImage(asset.uri).catch(() => ({ uri: asset.uri }));
-      setCapturedPhotoUri(compressed.uri);
-      setStep('VERIFIED');
-      verificationTimerRef.current = setTimeout(() => {
-        if (isVerifiedDispatchedRef.current) return;
-        isVerifiedDispatchedRef.current = true;
-        onVerifiedRef.current({
-          faceVerified: true,
-          facePhoto: compressed.uri,
-          faceConfidence: mode === 'REGISTER' ? 0.99 : 0.98,
-          faceMethod: mode === 'REGISTER' ? 'FACE_ID_ENROLLED' : 'FACE_ID_BIOMETRIC',
-        });
-      }, 550);
-    } catch {
-      setStep('ERROR');
-      setErrorMessage('Could not open camera. Please try again.');
-    }
-  }, [step, mode]);
-
-  // Real OS Biometric / Face ID / Fingerprint check
-  const handleDeviceBiometric = useCallback(async () => {
-    if (step === 'CAPTURING' || step === 'VERIFIED') return;
-    clearTimers();
-    setErrorMessage(null);
-    setStep('CAPTURING');
-
-    try {
-      const auth = await LocalAuthentication.authenticateAsync({
-        promptMessage: isStart
-          ? 'Verify your face or fingerprint'
-          : 'Verify your identity to end duty',
-        cancelLabel: 'Cancel',
-        disableDeviceFallback: false,
-      });
-
-      if (!auth.success) {
-        if (auth.error === 'user_cancel' || auth.error === 'app_cancel' || auth.error === 'system_cancel') {
-          startAutoScanner();
-          return;
-        }
-        setStep('ERROR');
-        setErrorMessage('Device check did not match. Please look at the camera and try again.');
-        return;
-      }
-
+      const compressed = await compressImage(asset.uri, { maxWidth: 800, maxHeight: 800, quality: 0.7 }).catch(
+        () => ({ uri: asset.uri })
+      );
+      await verifyCapturedPhotoWithServer(
+        compressed.uri,
+        compressed.uri.startsWith('data:image/') ? compressed.uri : asset.base64
+      );
+    } catch (err: any) {
       setCapturedPhotoUri(null);
-      setStep('VERIFIED');
-      verificationTimerRef.current = setTimeout(() => {
-        if (isVerifiedDispatchedRef.current) return;
-        isVerifiedDispatchedRef.current = true;
-        onVerifiedRef.current({
-          faceVerified: true,
-          facePhoto: 'device_biometric_verified',
-          faceConfidence: 0.99,
-          faceMethod: 'DEVICE_BIOMETRIC',
-        });
-      }, 550);
-    } catch {
       setStep('ERROR');
-      setErrorMessage('Biometric check failed. Please use the live face scanner.');
+      setErrorMessage(
+        err?.message || 'Face verification failed. Please retry or use Backup Verification.'
+      );
     }
-  }, [step, isStart, clearTimers, startAutoScanner]);
+  }, [step, verifyCapturedPhotoWithServer]);
 
-  const handleUseStandardVerification = () => {
+  const handleTriggerBackup = useCallback(() => {
     clearTimers();
     stopScanAnimation();
-    setStep('VERIFIED');
-    verificationTimerRef.current = setTimeout(() => {
-      if (isVerifiedDispatchedRef.current) return;
-      isVerifiedDispatchedRef.current = true;
-      onVerifiedRef.current({
-        faceVerified: true,
-        facePhoto: 'standard_shift_attendance',
-        faceConfidence: 0.95,
-        faceMethod: 'STANDARD_GEO_TIMESTAMP',
-      });
-    }, 350);
-  };
+    onClose();
+    if (onBackupFallback) {
+      onBackupFallback();
+    }
+  }, [clearTimers, stopScanAnimation, onClose, onBackupFallback]);
 
   return (
     <Modal
@@ -663,13 +631,7 @@ export function FaceVerificationModal({
             </View>
             <View style={{ flex: 1, minWidth: 0, marginLeft: 10 }}>
               <Text style={styles.title} numberOfLines={1}>
-                {mode === 'REGISTER'
-                  ? 'Scan Face to Save'
-                  : mode === 'APP_OPEN'
-                  ? 'Live Face Scan'
-                  : isStart
-                  ? 'Live Duty Scan'
-                  : 'End Duty Face Scan'}
+                {isStart ? 'Start Duty Face Scan' : 'End Duty Face Scan'}
               </Text>
               <Text style={styles.subtitle} numberOfLines={1}>
                 {userName} · {userRole}
@@ -817,14 +779,12 @@ export function FaceVerificationModal({
                 <View style={styles.rowCenter}>
                   <ActivityIndicator size="small" color={BrandColors.pink.primary} />
                   <Text style={[styles.statusText, { marginLeft: 8 }]}>
-                    Verifying...
+                    Matching face with registered profile...
                   </Text>
                 </View>
               )}
               {step === 'VERIFIED' && (
-                <Text style={styles.statusVerifiedText}>
-                  {mode === 'REGISTER' ? 'Face Saved! ✓' : 'Face Verified! ✓'}
-                </Text>
+                <Text style={styles.statusVerifiedText}>{matchStatusLabel}</Text>
               )}
               {step === 'ERROR' && (
                 <Text style={styles.statusErrorText}>
@@ -838,7 +798,7 @@ export function FaceVerificationModal({
           <View style={styles.disclaimerBox}>
             <Ionicons name="shield-checkmark" size={16} color="#64748B" style={{ marginRight: 6 }} />
             <Text style={styles.disclaimerText}>
-              Keep your face inside the circle. Scanning completes automatically with no click needed.
+              Selfie verification is used strictly for duty attendance matching in clear light.
             </Text>
           </View>
 
@@ -854,28 +814,17 @@ export function FaceVerificationModal({
                     onPress={onClose}
                     style={{ flex: 1 }}
                   />
-                  {hasDeviceBiometric && mode !== 'REGISTER' && (
+                  {onBackupFallback && (
                     <Button
-                      title="Use Phone Lock"
+                      title="Use Backup"
                       variant="secondary"
                       size="sm"
-                      icon={<Ionicons name="finger-print-outline" size={15} color={BrandColors.pink.dark} />}
-                      onPress={handleDeviceBiometric}
-                      style={{ flex: 1.4 }}
+                      icon={<Ionicons name="key-outline" size={15} color={BrandColors.pink.dark} />}
+                      onPress={handleTriggerBackup}
+                      style={{ flex: 1.3 }}
                     />
                   )}
                 </View>
-                {!isStart && (
-                  <Pressable
-                    onPress={handleUseStandardVerification}
-                    hitSlop={BUTTON_HIT_SLOP}
-                    style={styles.standardAuditLinkBtn}
-                  >
-                    <Text style={{ fontSize: 12, color: BrandColors.pink.primary, fontWeight: '600' }}>
-                      Standard Audit (No Photo)
-                    </Text>
-                  </Pressable>
-                )}
               </View>
             )}
 
@@ -889,43 +838,22 @@ export function FaceVerificationModal({
                     icon={<Ionicons name="scan" size={18} color="#FFFFFF" />}
                     onPress={handleFallbackCameraCapture}
                   />
-                  {hasDeviceBiometric && mode !== 'REGISTER' && (
+                  {onBackupFallback && (
                     <Button
-                      title="Use Phone Face / Fingerprint"
+                      title="Use Backup (Password / Fingerprint)"
                       variant="secondary"
                       size="md"
-                      icon={<Ionicons name="finger-print-outline" size={18} color={BrandColors.pink.dark} />}
-                      onPress={handleDeviceBiometric}
+                      icon={<Ionicons name="key-outline" size={18} color={BrandColors.pink.dark} />}
+                      onPress={handleTriggerBackup}
                     />
                   )}
                 </View>
-                <View
-                  style={{
-                    flexDirection: 'row',
-                    justifyContent: isStart ? 'center' : 'space-between',
-                    alignItems: 'center',
-                    marginTop: 2,
-                  }}
-                >
-                  <Button
-                    title="Cancel"
-                    variant="outline"
-                    size="sm"
-                    onPress={onClose}
-                    style={{ flex: isStart ? 1 : 0.8 }}
-                  />
-                  {!isStart && (
-                    <Pressable
-                      onPress={handleUseStandardVerification}
-                      hitSlop={BUTTON_HIT_SLOP}
-                      style={{ paddingVertical: Spacing.xs, paddingHorizontal: Spacing.xs }}
-                    >
-                      <Text style={{ fontSize: 12, color: BrandColors.pink.primary, fontWeight: '600' }}>
-                        Standard Audit (No Photo)
-                      </Text>
-                    </Pressable>
-                  )}
-                </View>
+                <Button
+                  title="Cancel"
+                  variant="outline"
+                  size="sm"
+                  onPress={onClose}
+                />
               </View>
             )}
 
@@ -939,42 +867,22 @@ export function FaceVerificationModal({
                     icon={<Ionicons name="scan" size={16} color="#FFFFFF" />}
                     onPress={LiveCameraView ? startAutoScanner : handleFallbackCameraCapture}
                   />
-                  {hasDeviceBiometric && mode !== 'REGISTER' && (
+                  {onBackupFallback && (
                     <Button
-                      title="Use Phone Face / Fingerprint"
+                      title="Use Backup (Password / Fingerprint)"
                       variant="secondary"
                       size="sm"
-                      icon={<Ionicons name="finger-print-outline" size={16} color={BrandColors.pink.dark} />}
-                      onPress={handleDeviceBiometric}
+                      icon={<Ionicons name="key-outline" size={16} color={BrandColors.pink.dark} />}
+                      onPress={handleTriggerBackup}
                     />
                   )}
                 </View>
-                <View
-                  style={{
-                    flexDirection: 'row',
-                    justifyContent: isStart ? 'center' : 'space-between',
-                    alignItems: 'center',
-                    marginTop: 2,
-                    gap: Spacing.xs,
-                  }}
-                >
-                  <Button
-                    title="Cancel"
-                    variant="ghost"
-                    size="sm"
-                    onPress={onClose}
-                    style={{ flex: isStart ? 1 : 0.6 }}
-                  />
-                  {!isStart && (
-                    <Button
-                      title="Skip & Proceed"
-                      variant="outline"
-                      size="sm"
-                      onPress={handleUseStandardVerification}
-                      style={{ flex: 1 }}
-                    />
-                  )}
-                </View>
+                <Button
+                  title="Cancel"
+                  variant="ghost"
+                  size="sm"
+                  onPress={onClose}
+                />
               </View>
             )}
 
@@ -985,7 +893,7 @@ export function FaceVerificationModal({
                     ? 'Verified!'
                     : step === 'INITIALIZING'
                     ? 'Opening Scanner...'
-                    : 'Verifying...'
+                    : 'Matching Face...'
                 }
                 variant="primary"
                 size="md"

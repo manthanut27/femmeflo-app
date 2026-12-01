@@ -16,6 +16,7 @@ import {
 import { adminApi } from '@/api/admin';
 import { sellerApi } from '@/api/seller';
 import type { PublicUser } from '@/api/types';
+import { EmployeeFacePhotoPicker } from '@/components/admin/EmployeeFacePhotoPicker';
 import { validateOnboardingPassword } from '@/utils/passwordValidation';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
@@ -62,6 +63,7 @@ export default function AdminOnboardSellerScreen() {
   const [designation, setDesignation] = useState('Field Sales Officer');
   const [employeeCode, setEmployeeCode] = useState('');
   const [isActive, setIsActive] = useState(true);
+  const [facePhotoDataUrl, setFacePhotoDataUrl] = useState<string | null>(null);
 
   // Available Managers for selection
   const [managers, setManagers] = useState<PublicUser[]>([]);
@@ -266,6 +268,7 @@ export default function AdminOnboardSellerScreen() {
         village: village.trim(),
         district: district.trim(),
         state: state.trim(),
+        facePhoto: facePhotoDataUrl || undefined,
       });
 
       DeviceEventEmitter.emit('USER_CREATED', { role: 'SELLER', user: res.seller });
@@ -294,6 +297,7 @@ export default function AdminOnboardSellerScreen() {
               setCustomQualification('');
               setAddress('');
               setPincode('');
+              setFacePhotoDataUrl(null);
               setFeedback(null);
             },
           },
@@ -364,6 +368,13 @@ export default function AdminOnboardSellerScreen() {
           </View>
 
           <Card style={styles.card}>
+            {/* Reference Face Photo Upload (for daily duty attendance match) */}
+            <EmployeeFacePhotoPicker
+              photoUri={facePhotoDataUrl}
+              onChangePhoto={(dataUrl) => setFacePhotoDataUrl(dataUrl)}
+              onClearPhoto={() => setFacePhotoDataUrl(null)}
+            />
+
             {/* Employee Name */}
             <View style={styles.fieldGroup}>
               <Text style={styles.fieldLabel}>

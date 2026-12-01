@@ -145,6 +145,8 @@ describe('Shift Start Authentication: Mobile Password & Fingerprint Suite', () =
     assert.match(content, /LocalAuthentication/);
     assert.match(content, /Fingerprint/);
     assert.match(content, /Mobile Password/);
+    assert.match(content, /verifyShiftBiometric/);
+    assert.doesNotMatch(content, /Interactive sensor scan simulation/);
   });
 
   it('ensures Seller Dashboard and Shift page start shift flows use ShiftAuthVerificationModal', async () => {

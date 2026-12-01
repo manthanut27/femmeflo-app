@@ -118,3 +118,45 @@ export async function compressImage(
     img.src = uri;
   });
 }
+
+/**
+ * Normalizes an image asset (`base64` from ImagePicker/Camera or web `data:`/`blob:` URI)
+ * into a clean base64 data URL accepted by backend upload and face-verification endpoints.
+ */
+export async function imageAssetToDataUrl(
+  uri?: string | null,
+  base64?: string | null,
+  mimeTypeHint?: string
+): Promise<string | null> {
+  if (typeof base64 === 'string' && base64.trim().length > 0) {
+    if (base64.startsWith('data:image/')) {
+      return base64.trim();
+    }
+    const mime = mimeTypeHint || getMimeTypeFromUri(uri || '') || 'image/jpeg';
+    return `data:${mime};base64,${base64.trim()}`;
+  }
+
+  if (!uri || typeof uri !== 'string') return null;
+  if (uri.startsWith('data:image/')) {
+    return uri;
+  }
+
+  if (typeof fetch === 'function' && typeof FileReader !== 'undefined') {
+    try {
+      const resp = await fetch(uri);
+      const blob = await resp.blob();
+      return await new Promise<string | null>((resolve) => {
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          resolve(typeof reader.result === 'string' ? reader.result : null);
+        };
+        reader.onerror = () => resolve(null);
+        reader.readAsDataURL(blob);
+      });
+    } catch {
+      return null;
+    }
+  }
+
+  return null;
+}

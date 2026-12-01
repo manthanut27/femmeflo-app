@@ -566,6 +566,7 @@ export const adminApi = {
     salesTargetPackets?: number | null;
     salesTargetPeriod?: 'DAILY' | 'MONTHLY';
     targetBonusPaise?: number | null;
+    facePhoto?: string | null;
   }): Promise<{ manager: PublicUser }> {
     const rawPhone = (payload.phone || '').trim();
     const phone = rawPhone.startsWith('+') ? rawPhone : `+91${rawPhone.replace(/^0+/, '')}`;
@@ -589,6 +590,7 @@ export const adminApi = {
     if (payload.salesTargetPackets !== undefined) body.salesTargetPackets = payload.salesTargetPackets;
     if (payload.salesTargetPeriod !== undefined) body.salesTargetPeriod = payload.salesTargetPeriod;
     if (payload.targetBonusPaise !== undefined) body.targetBonusPaise = payload.targetBonusPaise;
+    if (payload.facePhoto?.trim()) body.facePhoto = payload.facePhoto.trim();
 
     const res = await apiRequest<{ manager?: PublicUser; user?: PublicUser }>('admin/managers', {
       method: 'POST',
@@ -615,6 +617,8 @@ export const adminApi = {
       salesTargetPackets?: number | null;
       salesTargetPeriod?: 'DAILY' | 'MONTHLY';
       targetBonusPaise?: number | null;
+      facePhoto?: string | null;
+      removeFacePhoto?: boolean;
     }
   ): Promise<{ manager: PublicUser }> {
     const body: Record<string, any> = {};
@@ -636,6 +640,8 @@ export const adminApi = {
     if (payload.salesTargetPackets !== undefined) body.salesTargetPackets = payload.salesTargetPackets;
     if (payload.salesTargetPeriod !== undefined) body.salesTargetPeriod = payload.salesTargetPeriod;
     if (payload.targetBonusPaise !== undefined) body.targetBonusPaise = payload.targetBonusPaise;
+    if (payload.facePhoto?.trim()) body.facePhoto = payload.facePhoto.trim();
+    if (payload.removeFacePhoto !== undefined) body.removeFacePhoto = payload.removeFacePhoto;
 
     const res = await apiRequest<{ manager?: PublicUser; user?: PublicUser }>(`admin/managers/${managerId}`, {
       method: 'PATCH',
@@ -682,6 +688,7 @@ export const adminApi = {
     qualification?: string;
     address?: string;
     pincode?: string;
+    facePhoto?: string | null;
   }): Promise<{ seller: PublicUser }> {
     const rawPhone = (payload.phone || '').trim();
     const phone = rawPhone.startsWith('+') ? rawPhone : `+91${rawPhone.replace(/^0+/, '')}`;
@@ -706,6 +713,7 @@ export const adminApi = {
     if (payload.alternatePhone?.trim()) body.alternatePhone = payload.alternatePhone.trim();
     if (payload.address?.trim()) body.address = payload.address.trim();
     if (payload.pincode?.trim()) body.pincode = payload.pincode.trim();
+    if (payload.facePhoto?.trim()) body.facePhoto = payload.facePhoto.trim();
 
     const res = await apiRequest<{ seller?: PublicUser; user?: PublicUser }>('admin/sellers', {
       method: 'POST',
@@ -721,6 +729,8 @@ export const adminApi = {
       salesTargetPackets?: number | null;
       salesTargetPeriod?: 'DAILY' | 'MONTHLY';
       targetBonusPaise?: number | null;
+      facePhoto?: string | null;
+      removeFacePhoto?: boolean;
     }
   ): Promise<{ seller: PublicUser }> {
     const res = await apiRequest<{ seller?: PublicUser; user?: PublicUser }>(`admin/sellers/${sellerId}`, {

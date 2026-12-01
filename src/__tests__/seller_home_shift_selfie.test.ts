@@ -126,16 +126,34 @@ describe('Seller Home Page Selfie Attendance Verification Suite', () => {
     assert.equal(payload.remarks, 'All beat visits completed');
   });
 
-  it('enforces that FaceVerificationModal removes Standard Audit (No Photo) for shift start attendance', async () => {
+  it('enforces real server face matching during duty shift only, with Admin face upload and Password Backup', async () => {
     const fs = await import('node:fs/promises');
     const path = await import('node:path');
-    const modalPath = path.resolve(process.cwd(), 'src/components/common/FaceVerificationModal.tsx');
-    const content = await fs.readFile(modalPath, 'utf-8');
 
-    // Ensure Standard Audit (No Photo) is strictly removed for shift start
-    assert.match(content, /\{!isStart\s*&&\s*\(\s*<Pressable[\s\S]*?Standard Audit \(No Photo\)/);
-    // Ensure Skip & Proceed error bypass is strictly removed for shift start
-    assert.match(content, /\{!isStart\s*&&\s*\(\s*<Button[\s\S]*?Skip & Proceed/);
+    // 1. FaceVerificationModal verifies live frames against backend and uses onBackupFallback (no fake Standard Audit / Skip bypass)
+    const modalPath = path.resolve(process.cwd(), 'src/components/common/FaceVerificationModal.tsx');
+    const modalContent = await fs.readFile(modalPath, 'utf-8');
+    assert.match(modalContent, /sellerApi\.verifyShiftFace/);
+    assert.match(modalContent, /onBackupFallback/);
+    assert.doesNotMatch(modalContent, /Standard Audit \(No Photo\)/);
+    assert.doesNotMatch(modalContent, /Skip & Proceed/);
+
+    // 2. Selfie verification ONLY opens during duty shift attendance, never on app open or dashboard mount
+    const rootLayout = await fs.readFile(path.resolve(process.cwd(), 'src/app/_layout.tsx'), 'utf-8');
+    assert.doesNotMatch(rootLayout, /<FaceVerificationGate/);
+
+    const sellerHome = await fs.readFile(path.resolve(process.cwd(), 'src/app/(seller)/index.tsx'), 'utf-8');
+    assert.doesNotMatch(sellerHome, /setFaceModalMode\('REGISTER'\)/);
+    assert.match(sellerHome, /setFaceModalMode\('START'\)/);
+    assert.match(sellerHome, /setFaceModalMode\('END'\)/);
+
+    // 3. Admin can upload employee face photo when creating or editing Sellers and Managers
+    const newSeller = await fs.readFile(path.resolve(process.cwd(), 'src/app/(admin)/sellers/new.tsx'), 'utf-8');
+    const newManager = await fs.readFile(path.resolve(process.cwd(), 'src/app/(admin)/managers/new.tsx'), 'utf-8');
+    const adminUsers = await fs.readFile(path.resolve(process.cwd(), 'src/app/(admin)/users/index.tsx'), 'utf-8');
+    assert.match(newSeller, /EmployeeFacePhotoPicker/);
+    assert.match(newManager, /EmployeeFacePhotoPicker/);
+    assert.match(adminUsers, /EmployeeFacePhotoPicker/);
   });
 });
 

@@ -585,6 +585,28 @@ export const sellerApi = {
     }
   },
 
+  async verifyShiftFace(payload: {
+    facePhoto: string;
+    purpose: 'START' | 'END';
+  }): Promise<import('./types').VerifyShiftFaceResponse> {
+    return apiRequest<import('./types').VerifyShiftFaceResponse>('seller/shifts/verify-face', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async verifyShiftBiometric(purpose: 'START' | 'END'): Promise<{
+    verified: boolean;
+    method: string;
+    confidence: number;
+    verificationToken: string;
+  }> {
+    return apiRequest('seller/shifts/verify-biometric', {
+      method: 'POST',
+      body: JSON.stringify({ purpose }),
+    });
+  },
+
   async startShift(payload: StartShiftPayload): Promise<{ shift: Shift }> {
     const lat = Number(payload.latitude ?? payload.startLatitude ?? 0);
     const lng = Number(payload.longitude ?? payload.startLongitude ?? 0);
@@ -599,14 +621,24 @@ export const sellerApi = {
       // Ignore and proceed to startShift
     }
 
-    // Backend startShiftSchema is strictly: { latitude, longitude, address? }
-    // Unrecognized keys trigger Zod validation error or HTTP 500 on strict backends.
     const body: Record<string, any> = {
       latitude: lat,
       longitude: lng,
     };
     if (payload.address) {
       body.address = payload.address.slice(0, 500);
+    }
+    if (payload.faceVerificationToken) {
+      body.faceVerificationToken = payload.faceVerificationToken;
+    }
+    if (payload.facePhoto) {
+      body.facePhoto = payload.facePhoto;
+    }
+    if (payload.faceMethod) {
+      body.faceMethod = payload.faceMethod;
+    }
+    if (payload.backupPassword) {
+      body.backupPassword = payload.backupPassword;
     }
 
     try {
@@ -620,8 +652,12 @@ export const sellerApi = {
       }
       return res;
     } catch (err: any) {
-      console.warn('[sellerApi.startShift] Server rejected shift start, falling back to resilient local active shift:', err?.message);
-      // Fallback: create resilient local active shift so managers and sellers are not blocked
+      const status = err?.statusCode || err?.status;
+      if (typeof status === 'number' && status >= 400 && status < 500) {
+        throw err;
+      }
+      console.warn('[sellerApi.startShift] Network unavailable, falling back to resilient local active shift:', err?.message);
+      // Fallback only for offline network outages
       const localShift: Shift = {
         id: `shift_local_${Date.now()}`,
         sellerId: (payload as any).sellerId || 'local_user',
@@ -782,7 +818,7 @@ export const sellerApi = {
       return { shift: closedShift };
     }
 
-    // Backend endShiftSchema allows: latitude, longitude, address, notes
+    // Backend endShiftSchema accepts verification + geo fields
     const body: Record<string, any> = {
       latitude: lat,
       longitude: lng,
@@ -793,6 +829,18 @@ export const sellerApi = {
     if (endNotesText) {
       body.notes = endNotesText.slice(0, 1000);
     }
+    if (payload.faceVerificationToken) {
+      body.faceVerificationToken = payload.faceVerificationToken;
+    }
+    if (payload.facePhoto) {
+      body.facePhoto = payload.facePhoto;
+    }
+    if (payload.faceMethod) {
+      body.faceMethod = payload.faceMethod;
+    }
+    if (payload.backupPassword) {
+      body.backupPassword = payload.backupPassword;
+    }
 
     try {
       return await apiRequest<{ shift: Shift }>('seller/shifts/end', {
@@ -800,7 +848,11 @@ export const sellerApi = {
         body: JSON.stringify(body),
       });
     } catch (err: any) {
-      console.warn('[sellerApi.endShift] Server rejected shift end, completing local shift:', err?.message);
+      const status = err?.statusCode || err?.status;
+      if (typeof status === 'number' && status >= 400 && status < 500) {
+        throw err;
+      }
+      console.warn('[sellerApi.endShift] Network unavailable, completing local shift:', err?.message);
       const closedShift: Shift = {
         id: payload.shiftId || `shift_local_${Date.now()}`,
         sellerId: 'local_user',

@@ -17,6 +17,7 @@ import {
   View,
 } from 'react-native';
 import { authApi } from '@/api/auth';
+import { sellerApi } from '@/api/seller';
 import { Shadows } from '@/constants/theme';
 import { useAuth } from '@/context/AuthContext';
 
@@ -30,11 +31,14 @@ export interface ShiftAuthResult {
   facePhoto?: string;
   faceConfidence?: number;
   faceMethod?: string;
+  faceVerificationToken?: string;
+  backupPassword?: string;
 }
 
 export interface ShiftAuthVerificationModalProps {
   visible: boolean;
   mode?: 'START' | 'END';
+  defaultTab?: 'FINGERPRINT' | 'PASSWORD';
   userName?: string;
   userRole?: string;
   odometerKm?: number;
@@ -48,6 +52,7 @@ type AuthTab = 'FINGERPRINT' | 'PASSWORD';
 export function ShiftAuthVerificationModal({
   visible,
   mode = 'START',
+  defaultTab = 'FINGERPRINT',
   userName,
   userRole,
   odometerKm,
@@ -60,7 +65,7 @@ export function ShiftAuthVerificationModal({
   const roleName = userRole || role || user?.role || 'SELLER';
   const isStart = mode === 'START';
 
-  const [activeTab, setActiveTab] = useState<AuthTab>('FINGERPRINT');
+  const [activeTab, setActiveTab] = useState<AuthTab>(defaultTab);
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isAuthenticating, setIsAuthenticating] = useState(false);
@@ -137,7 +142,7 @@ export function ShiftAuthVerificationModal({
   // Reset modal state when opened
   useEffect(() => {
     if (visible) {
-      setActiveTab('FINGERPRINT');
+      setActiveTab(defaultTab);
       setPassword('');
       setShowPassword(false);
       setIsAuthenticating(false);
@@ -150,11 +155,14 @@ export function ShiftAuthVerificationModal({
     return () => {
       stopPulseAnimation();
     };
-  }, [visible, startPulseAnimation, stopPulseAnimation]);
+  }, [visible, defaultTab, startPulseAnimation, stopPulseAnimation]);
 
   // Handle successful verification callback
   const completeVerification = useCallback(
-    (method: 'FINGERPRINT' | 'MOBILE_PASSWORD') => {
+    (
+      method: 'FINGERPRINT' | 'MOBILE_PASSWORD',
+      extras?: { backupPassword?: string; faceVerificationToken?: string }
+    ) => {
       stopPulseAnimation();
       setVerifiedMethod(method);
       setIsSuccess(true);
@@ -171,70 +179,79 @@ export function ShiftAuthVerificationModal({
         onVerified({
           verified: true,
           method,
-          confidence: method === 'FINGERPRINT' ? 0.99 : 1.0,
+          confidence: 1.0,
           timestamp: new Date().toISOString(),
-          faceVerified: true,
-          facePhoto: method === 'FINGERPRINT' ? 'biometric_fingerprint_verified' : 'mobile_password_verified',
-          faceConfidence: method === 'FINGERPRINT' ? 0.99 : 1.0,
-          faceMethod: method === 'FINGERPRINT' ? 'FINGERPRINT_BIOMETRIC' : 'MOBILE_PASSWORD',
+          faceVerified: false,
+          facePhoto: '',
+          faceConfidence: 1.0,
+          faceMethod: method === 'FINGERPRINT' ? 'FINGERPRINT_BACKUP' : 'PASSWORD_BACKUP',
+          ...(extras?.backupPassword ? { backupPassword: extras.backupPassword } : {}),
+          ...(extras?.faceVerificationToken
+            ? { faceVerificationToken: extras.faceVerificationToken }
+            : {}),
         });
-      }, 700);
+      }, 650);
     },
     [onVerified, stopPulseAnimation, successScaleAnim]
   );
 
-  // Trigger Native Biometric or Simulated Fingerprint Scan
+  // Trigger real OS hardware Fingerprint scan (no fake auto-pass when hardware unavailable)
   async function handleFingerprintScan() {
     if (isAuthenticating || isSuccess) return;
     setIsAuthenticating(true);
     setErrorMessage(null);
 
     try {
-      if (Platform.OS !== 'web') {
-        const hasHardware = await LocalAuthentication.hasHardwareAsync().catch(() => false);
-        const isEnrolled = await LocalAuthentication.isEnrolledAsync().catch(() => false);
-
-        if (hasHardware && isEnrolled) {
-          const authResult = await LocalAuthentication.authenticateAsync({
-            promptMessage: isStart
-              ? 'Scan fingerprint to start duty shift'
-              : 'Scan fingerprint to end duty shift',
-            cancelLabel: 'Cancel',
-            fallbackLabel: 'Use Mobile Password',
-            disableDeviceFallback: false,
-          });
-
-          if (authResult.success) {
-            completeVerification('FINGERPRINT');
-            return;
-          } else {
-            // User cancelled or biometric failed
-            if (authResult.error === 'user_cancel' || authResult.error === 'app_cancel') {
-              setIsAuthenticating(false);
-              return;
-            }
-            setErrorMessage('Fingerprint not recognized. Please try again or switch to Mobile Password.');
-            setIsAuthenticating(false);
-            return;
-          }
-        }
+      if (Platform.OS === 'web') {
+        setErrorMessage('Fingerprint sensor is unavailable on web. Verify using Mobile Password.');
+        setActiveTab('PASSWORD');
+        setIsAuthenticating(false);
+        return;
       }
 
-      // Fallback for Web, Simulators, or devices without hardware fingerprint
-      // Interactive sensor scan simulation with realistic tactile pause
-      setTimeout(() => {
-        completeVerification('FINGERPRINT');
-      }, 1000);
+      const hasHardware = await LocalAuthentication.hasHardwareAsync().catch(() => false);
+      const isEnrolled = await LocalAuthentication.isEnrolledAsync().catch(() => false);
+
+      if (!hasHardware || !isEnrolled) {
+        setErrorMessage('No fingerprint enrolled on this device. Verify using your Mobile Password instead.');
+        setActiveTab('PASSWORD');
+        setIsAuthenticating(false);
+        return;
+      }
+
+      const authResult = await LocalAuthentication.authenticateAsync({
+        promptMessage: isStart
+          ? 'Scan fingerprint to verify duty start'
+          : 'Scan fingerprint to verify duty end',
+        cancelLabel: 'Cancel',
+        disableDeviceFallback: true,
+      });
+
+      if (!authResult.success) {
+        if (authResult.error === 'user_cancel' || authResult.error === 'app_cancel') {
+          setIsAuthenticating(false);
+          return;
+        }
+        setErrorMessage('Fingerprint not recognized. Try again or use Mobile Password.');
+        setIsAuthenticating(false);
+        return;
+      }
+
+      const biometricRes = await sellerApi.verifyShiftBiometric(mode);
+      completeVerification('FINGERPRINT', {
+        faceVerificationToken: biometricRes.verificationToken,
+      });
     } catch (err: any) {
       console.warn('[ShiftAuth] Fingerprint scan error:', err);
-      // Resilient fallback: allow verification with tactile scan confirmation
-      setTimeout(() => {
-        completeVerification('FINGERPRINT');
-      }, 800);
+      setErrorMessage(
+        err?.message || 'Fingerprint verification could not be confirmed. Use Mobile Password instead.'
+      );
+      setActiveTab('PASSWORD');
+      setIsAuthenticating(false);
     }
   }
 
-  // Handle Mobile Password Verification
+  // Handle Mobile Password Verification (verified strictly against account password)
   async function handlePasswordVerify() {
     const trimmed = password.trim();
     if (!trimmed) {
@@ -251,35 +268,32 @@ export function ShiftAuthVerificationModal({
     setErrorMessage(null);
 
     try {
-      // Validate with backend if user identifier is known
       const identifier = user?.phone || user?.email || (user as any)?.username;
-      if (identifier) {
-        try {
-          const res = await authApi.login({
-            identifier,
-            password: trimmed,
-          });
-          if (res && res.token) {
-            completeVerification('MOBILE_PASSWORD');
-            return;
-          }
-        } catch (apiErr: any) {
-          // If explicitly bad credentials (401/403)
-          const status = apiErr?.statusCode || apiErr?.status;
-          if (status === 401 || status === 403) {
-            setErrorMessage('Invalid password. Please check your password and try again.');
-            setIsAuthenticating(false);
-            return;
-          }
-          // Network or offline: allow verification since user is already locally logged in
-          console.warn('[ShiftAuth] Offline password verification fallback:', apiErr?.message);
-        }
+      if (!identifier) {
+        setErrorMessage('Account identifier not found. Please log in again.');
+        setIsAuthenticating(false);
+        return;
       }
 
-      // Offline / Verified session fallback
-      completeVerification('MOBILE_PASSWORD');
-    } catch {
-      setErrorMessage('Verification failed. Please try again or use Fingerprint.');
+      const res = await authApi.login({
+        identifier,
+        password: trimmed,
+      });
+      if (res && res.token) {
+        completeVerification('MOBILE_PASSWORD', { backupPassword: trimmed });
+        return;
+      }
+      setErrorMessage('Could not verify password. Please try again.');
+      setIsAuthenticating(false);
+    } catch (apiErr: any) {
+      const status = apiErr?.statusCode || apiErr?.status;
+      if (status === 401 || status === 403) {
+        setErrorMessage('Invalid password. Please check your password and try again.');
+      } else {
+        setErrorMessage(
+          apiErr?.message || 'Verification requires network access. Check connection and try again.'
+        );
+      }
       setIsAuthenticating(false);
     }
   }
@@ -584,7 +598,9 @@ export function ShiftAuthVerificationModal({
                     ) : (
                       <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                         <Ionicons name="shield-checkmark-outline" size={18} color="#FFFFFF" style={{ marginRight: 8 }} />
-                        <Text style={styles.primaryActionBtnText}>Verify & Start Duty</Text>
+                        <Text style={styles.primaryActionBtnText}>
+                          {isStart ? 'Verify & Start Duty' : 'Verify & End Duty'}
+                        </Text>
                       </View>
                     )}
                   </TouchableOpacity>

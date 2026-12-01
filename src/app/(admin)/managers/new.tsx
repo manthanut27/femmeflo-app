@@ -14,6 +14,7 @@ import {
   View,
 } from 'react-native';
 import { adminApi } from '@/api/admin';
+import { EmployeeFacePhotoPicker } from '@/components/admin/EmployeeFacePhotoPicker';
 import { ManagerPermissionsMatrixCard } from '@/components/admin/ManagerPermissionsMatrixCard';
 import {
   DEFAULT_MANAGER_INITIAL_PERMISSIONS,
@@ -62,6 +63,7 @@ export default function AdminOnboardManagerScreen() {
   // Section 1: Manager credentials & territory
   const [name, setName] = useState('');
   const [employeeCode, setEmployeeCode] = useState('');
+  const [facePhotoDataUrl, setFacePhotoDataUrl] = useState<string | null>(null);
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -193,6 +195,7 @@ export default function AdminOnboardManagerScreen() {
         pincode: pincode.trim() || undefined,
         isSeller,
         permissions: sanitizeBackendPermissions(selectedPermissions),
+        facePhoto: facePhotoDataUrl || undefined,
       });
 
       DeviceEventEmitter.emit('USER_CREATED', { role: 'MANAGER', user: res.manager });
@@ -224,6 +227,7 @@ export default function AdminOnboardManagerScreen() {
               setAddress('');
               setPincode('');
               setIsSeller(false);
+              setFacePhotoDataUrl(null);
               setSelectedPermissions(DEFAULT_MANAGER_INITIAL_PERMISSIONS);
               setFeedback(null);
             },
@@ -295,6 +299,15 @@ export default function AdminOnboardManagerScreen() {
           </View>
 
           <Card style={styles.card}>
+            {/* Reference Face Photo (Optional for dual-role managers) */}
+            <EmployeeFacePhotoPicker
+              photoUri={facePhotoDataUrl}
+              onChangePhoto={(dataUrl) => setFacePhotoDataUrl(dataUrl)}
+              onClearPhoto={() => setFacePhotoDataUrl(null)}
+              title="Employee Face Photo (Optional)"
+              subtitle="Used for live duty shift verification if manager performs field sales."
+            />
+
             {/* Manager name */}
             <View style={styles.fieldGroup}>
               <Text style={styles.fieldLabel}>

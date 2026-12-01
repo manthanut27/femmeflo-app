@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   DeviceEventEmitter,
   FlatList,
+  Image,
   Modal,
   KeyboardAvoidingView,
   Linking,
@@ -20,6 +21,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { adminApi } from '@/api/admin';
 import type { PublicUser } from '@/api/types';
+import { EmployeeFacePhotoPicker } from '@/components/admin/EmployeeFacePhotoPicker';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
@@ -141,6 +143,8 @@ export default function AdminUsersScreen() {
   const [userActive, setUserActive] = useState(true);
   const [userAssignedManagerId, setUserAssignedManagerId] = useState('');
   const [userIsSeller, setUserIsSeller] = useState(false);
+  const [userPendingFacePhoto, setUserPendingFacePhoto] = useState<string | null>(null);
+  const [userRemoveFacePhoto, setUserRemoveFacePhoto] = useState(false);
   const [managerPermissions, setManagerPermissions] = useState<string[]>([]);
 
   // Field Officer permissions flags:
@@ -351,6 +355,8 @@ export default function AdminUsersScreen() {
     );
     setUserActive(user.active !== false);
     setUserAssignedManagerId((user as any).managerId || (user as any).manager?.id || '');
+    setUserPendingFacePhoto(null);
+    setUserRemoveFacePhoto(false);
 
     setUserIsSeller(Boolean(user.isSeller));
     const perms = user.permissions && Array.isArray(user.permissions) && user.permissions.length > 0
@@ -464,6 +470,8 @@ export default function AdminUsersScreen() {
           salesTargetPackets: resolvedTargetPackets,
           salesTargetPeriod: userSalesTargetPeriod,
           targetBonusPaise: resolvedTargetBonusPaise,
+          ...(userPendingFacePhoto ? { facePhoto: userPendingFacePhoto } : {}),
+          ...(userRemoveFacePhoto && !userPendingFacePhoto ? { removeFacePhoto: true } : {}),
         });
         const updated = {
           ...selectedUser,
@@ -480,6 +488,8 @@ export default function AdminUsersScreen() {
           targetBonusPaise: resolvedTargetBonusPaise,
         };
         setSelectedUser(updated);
+        setUserPendingFacePhoto(null);
+        setUserRemoveFacePhoto(false);
         setUsers((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
         setUserModalSuccess(`Manager ${updated.name} updated successfully.`);
         setIsEditMode(false);
@@ -499,6 +509,8 @@ export default function AdminUsersScreen() {
           targetBonusPaise: resolvedTargetBonusPaise,
           active: userActive,
           managerId: userAssignedManagerId || undefined,
+          ...(userPendingFacePhoto ? { facePhoto: userPendingFacePhoto } : {}),
+          ...(userRemoveFacePhoto && !userPendingFacePhoto ? { removeFacePhoto: true } : {}),
         });
         const updated = {
           ...selectedUser,
@@ -516,6 +528,8 @@ export default function AdminUsersScreen() {
           active: userActive,
         };
         setSelectedUser(updated);
+        setUserPendingFacePhoto(null);
+        setUserRemoveFacePhoto(false);
         setUsers((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
         setUserModalSuccess(`Field Officer ${updated.name} updated successfully.`);
         setIsEditMode(false);
@@ -689,6 +703,7 @@ export default function AdminUsersScreen() {
               style={[
                 styles.avatarCircle,
                 {
+                  overflow: 'hidden',
                   backgroundColor:
                     tab === 'MANAGERS' ? BrandColors.green.subtle : BrandColors.pink.subtle,
                   borderColor:
@@ -696,17 +711,25 @@ export default function AdminUsersScreen() {
                 },
               ]}
             >
-              <Text
-                style={[
-                  styles.avatarText,
-                  {
-                    color:
-                      tab === 'MANAGERS' ? BrandColors.green.primary : BrandColors.pink.dark,
-                  },
-                ]}
-              >
-                {item.name?.slice(0, 2).toUpperCase() || 'U'}
-              </Text>
+              {item.facePhotoUrl ? (
+                <Image
+                  source={{ uri: item.facePhotoUrl }}
+                  style={{ width: '100%', height: '100%' }}
+                  resizeMode="cover"
+                />
+              ) : (
+                <Text
+                  style={[
+                    styles.avatarText,
+                    {
+                      color:
+                        tab === 'MANAGERS' ? BrandColors.green.primary : BrandColors.pink.dark,
+                    },
+                  ]}
+                >
+                  {item.name?.slice(0, 2).toUpperCase() || 'U'}
+                </Text>
+              )}
             </View>
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={styles.name} numberOfLines={1}>{item.name}</Text>
@@ -1355,6 +1378,7 @@ export default function AdminUsersScreen() {
                   style={[
                     styles.editManagerAvatarCircle,
                     {
+                      overflow: 'hidden',
                       backgroundColor:
                         selectedUser.role === 'MANAGER' ? BrandColors.green.subtle : BrandColors.pink.subtle,
                       borderColor:
@@ -1362,17 +1386,25 @@ export default function AdminUsersScreen() {
                     },
                   ]}
                 >
-                  <Text
-                    style={[
-                      styles.editManagerAvatarText,
-                      {
-                        color:
-                          selectedUser.role === 'MANAGER' ? BrandColors.green.primary : BrandColors.pink.dark,
-                      },
-                    ]}
-                  >
-                    {selectedUser.name?.slice(0, 2).toUpperCase() || 'U'}
-                  </Text>
+                  {selectedUser.facePhotoUrl ? (
+                    <Image
+                      source={{ uri: selectedUser.facePhotoUrl }}
+                      style={{ width: '100%', height: '100%' }}
+                      resizeMode="cover"
+                    />
+                  ) : (
+                    <Text
+                      style={[
+                        styles.editManagerAvatarText,
+                        {
+                          color:
+                            selectedUser.role === 'MANAGER' ? BrandColors.green.primary : BrandColors.pink.dark,
+                        },
+                      ]}
+                    >
+                      {selectedUser.name?.slice(0, 2).toUpperCase() || 'U'}
+                    </Text>
+                  )}
                 </View>
                 <View style={{ flex: 1, marginRight: Spacing.xs }}>
                   <Text style={styles.editManagerName}>{selectedUser.name}</Text>
@@ -1513,6 +1545,41 @@ export default function AdminUsersScreen() {
                         </Pressable>
                       </View>
 
+                      {/* Attendance Face Photo Card (Top of Details) */}
+                      <View style={styles.infoSectionCard}>
+                        <Text style={styles.infoSectionHeader}>Attendance Face Photo</Text>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.sm }}>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, flex: 1 }}>
+                            {selectedUser?.facePhotoUrl ? (
+                              <Image
+                                source={{ uri: selectedUser.facePhotoUrl }}
+                                style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: '#F1F5F9', borderWidth: 1, borderColor: Colors.light.border }}
+                                resizeMode="cover"
+                              />
+                            ) : (
+                              <View style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: '#F1F5F9', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: Colors.light.border }}>
+                                <Ionicons name="person-outline" size={22} color="#94A3B8" />
+                              </View>
+                            )}
+                            <View style={{ flex: 1 }}>
+                              <Text
+                                style={[
+                                  styles.infoValueBold,
+                                  { color: selectedUser?.facePhotoUrl ? '#15803D' : '#D97706' },
+                                ]}
+                              >
+                                {selectedUser?.facePhotoUrl ? 'Enrolled for Face Match ✓' : 'Not Uploaded'}
+                              </Text>
+                              <Text style={styles.infoLabel}>
+                                {selectedUser?.facePhotoUrl
+                                  ? 'Matched automatically during duty shift attendance'
+                                  : 'Tap Edit Details above to upload photo'}
+                              </Text>
+                            </View>
+                          </View>
+                        </View>
+                      </View>
+
                       {/* Details Grid */}
                       <View style={styles.infoSectionCard}>
                         <Text style={styles.infoSectionHeader}>Contact Information</Text>
@@ -1650,6 +1717,19 @@ export default function AdminUsersScreen() {
                   ) : (
                     // EDIT DETAILS MODE
                     <View style={styles.editModeContainer}>
+                      <EmployeeFacePhotoPicker
+                        photoUri={userPendingFacePhoto || selectedUser?.facePhotoUrl}
+                        removed={userRemoveFacePhoto && !userPendingFacePhoto}
+                        onChangePhoto={(dataUrl) => {
+                          setUserPendingFacePhoto(dataUrl);
+                          setUserRemoveFacePhoto(false);
+                        }}
+                        onClearPhoto={() => {
+                          setUserPendingFacePhoto(null);
+                          setUserRemoveFacePhoto(true);
+                        }}
+                      />
+
                       <Input
                         label="Full Name *"
                         value={userName}

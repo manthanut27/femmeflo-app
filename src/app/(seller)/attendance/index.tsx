@@ -555,16 +555,19 @@ export function SellerAttendanceView({
       return;
     }
 
+    const r = authResult as any;
     try {
       const res = await sellerApi.startShift({
         startOdometerKm: 0,
         latitude: loc.latitude,
         longitude: loc.longitude,
         address: loc.address || (pendingNotes ? `Start notes: ${pendingNotes}` : undefined),
-        faceVerified: authResult?.faceVerified ?? true,
-        facePhoto: authResult?.facePhoto || 'verified_selfie_start',
-        faceConfidence: (authResult as any)?.faceConfidence ?? (authResult as any)?.confidence ?? 0.98,
-        faceMethod: (authResult as any)?.faceMethod || 'FACE_ID_BIOMETRIC',
+        faceVerified: r?.faceVerified ?? false,
+        facePhoto: r?.facePhoto || '',
+        faceConfidence: r?.faceConfidence ?? r?.confidence ?? 1.0,
+        faceMethod: r?.faceMethod || (r?.method === 'FINGERPRINT' ? 'FINGERPRINT_BACKUP' : r?.method === 'MOBILE_PASSWORD' ? 'PASSWORD_BACKUP' : 'FACE_MATCH_VERIFIED'),
+        faceVerificationToken: r?.faceVerificationToken,
+        backupPassword: r?.backupPassword,
       });
 
       const startedShift = (res as any)?.shift || (res as any)?.data?.shift || (res as any)?.data || res;
@@ -588,12 +591,22 @@ export function SellerAttendanceView({
       setFeedback({
         type: 'success',
         title: 'Duty Started',
-        message: `Duty started with face verification at ${areaLabel}.`,
+        message: `Duty started with verification at ${areaLabel}.`,
       });
       Alert.alert('Duty Started', `Duty is now active.\nLocation: ${areaLabel}`);
       loadShiftData();
     } catch (err: any) {
-      console.warn('Shift start API error, falling back to local active shift:', err);
+      const status = err?.statusCode || err?.status;
+      if (typeof status === 'number' && status >= 400 && status < 500) {
+        setFeedback({
+          type: 'error',
+          title: 'Verification Failed',
+          message: err?.message || 'Shift start verification failed.',
+        });
+        Alert.alert('Verification Failed', err?.message || 'Shift start verification failed.');
+        return;
+      }
+      console.warn('Shift start API offline error, falling back to local active shift:', err);
       const fallbackShift: Shift = {
         id: `shift_local_${Date.now()}`,
         sellerId: userId || 'local_user',
@@ -1231,11 +1244,13 @@ export function SellerAttendanceView({
     setFaceModalVisible(true);
   }
 
-  async function handleVerifiedShiftEnd(faceResult: FaceVerificationResult) {
+  async function handleVerifiedShiftEnd(faceResult: FaceVerificationResult | ShiftAuthResult) {
     setFaceModalVisible(false);
+    setShiftAuthModalVisible(false);
     setIsEndingShift(true);
     setFeedback(null);
 
+    const r = faceResult as any;
     try {
       const isFreshLocation =
         currentLocation?.timestamp != null && Date.now() - currentLocation.timestamp < 20000;
@@ -1268,10 +1283,12 @@ export function SellerAttendanceView({
         address: loc.address || (pendingNotes ? `Closing notes: ${pendingNotes}` : undefined),
         notes: pendingNotes || undefined,
         remarks: pendingNotes || undefined,
-        faceVerified: faceResult?.faceVerified ?? true,
-        facePhoto: faceResult?.facePhoto || 'verified_selfie_end',
-        faceConfidence: faceResult?.faceConfidence ?? 0.98,
-        faceMethod: faceResult?.faceMethod || 'FACE_ID_BIOMETRIC',
+        faceVerified: r?.faceVerified ?? false,
+        facePhoto: r?.facePhoto || '',
+        faceConfidence: r?.faceConfidence ?? r?.confidence ?? 1.0,
+        faceMethod: r?.faceMethod || (r?.method === 'FINGERPRINT' ? 'FINGERPRINT_BACKUP' : r?.method === 'MOBILE_PASSWORD' ? 'PASSWORD_BACKUP' : 'FACE_MATCH_VERIFIED'),
+        faceVerificationToken: r?.faceVerificationToken,
+        backupPassword: r?.backupPassword,
       });
 
       const closedShift = (res as any)?.shift || (res as any)?.data?.shift || (res as any)?.data || res;
@@ -2565,20 +2582,27 @@ export function SellerAttendanceView({
       </Modal>
 
       {/* ---------------------------------------------------- */}
-      {/* 5. SHIFT AUTHENTICATION MODAL (FINGERPRINT / PASSWORD) */}
+      {/* 5. BACKUP AUTHENTICATION MODAL (PASSWORD / FINGERPRINT) */}
       {/* ---------------------------------------------------- */}
       <ShiftAuthVerificationModal
         visible={shiftAuthModalVisible}
-        mode="START"
+        mode={faceModalMode}
+        defaultTab="PASSWORD"
         locationAddress={currentLocation?.address || undefined}
         userName={user?.name || 'Field Officer'}
         userRole={role || 'SELLER'}
         onClose={() => setShiftAuthModalVisible(false)}
-        onVerified={handleVerifiedShiftStart}
+        onVerified={(res) => {
+          if (faceModalMode === 'START') {
+            handleVerifiedShiftStart(res);
+          } else {
+            handleVerifiedShiftEnd(res);
+          }
+        }}
       />
 
       {/* ---------------------------------------------------- */}
-      {/* 6. LIVE FACE AUTO-SCANNER MODAL */}
+      {/* 6. LIVE FACE AUTO-SCANNER MODAL (DUTY ATTENDANCE ONLY) */}
       {/* ---------------------------------------------------- */}
       <FaceVerificationModal
         visible={faceModalVisible}
@@ -2593,6 +2617,10 @@ export function SellerAttendanceView({
           } else {
             handleVerifiedShiftEnd(res);
           }
+        }}
+        onBackupFallback={() => {
+          setFaceModalVisible(false);
+          setShiftAuthModalVisible(true);
         }}
       />
 

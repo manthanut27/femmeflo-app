@@ -2,6 +2,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
+  Image,
   Modal,
   Pressable,
   RefreshControl,
@@ -257,7 +258,24 @@ export default function AdminShiftsScreen() {
                 {item.startFaceVerified ? (
                   <View style={styles.faceVerifiedChip}>
                     <Ionicons name="checkmark-circle" size={12} color="#15803D" />
-                    <Text style={styles.faceVerifiedText}>Face ID</Text>
+                    <Text style={styles.faceVerifiedText}>
+                      {typeof item.startFaceConfidence === 'number' && item.startFaceConfidence > 0
+                        ? `Face ${Math.round(item.startFaceConfidence * 100)}%`
+                        : 'Face ID'}
+                    </Text>
+                  </View>
+                ) : item.startFaceMethod === 'PASSWORD_BACKUP' ||
+                  item.startFaceMethod === 'FINGERPRINT_BACKUP' ? (
+                  <View style={[styles.faceVerifiedChip, { backgroundColor: '#FEF3C7', borderColor: '#FDE68A' }]}>
+                    <Ionicons name="key-outline" size={11} color="#B45309" />
+                    <Text style={[styles.faceVerifiedText, { color: '#B45309' }]}>
+                      {item.startFaceMethod === 'FINGERPRINT_BACKUP' ? 'Fingerprint Backup' : 'Password Backup'}
+                    </Text>
+                  </View>
+                ) : item.startFaceMethod === 'SELFIE_NO_REFERENCE' ? (
+                  <View style={[styles.faceVerifiedChip, { backgroundColor: '#F1F5F9', borderColor: '#CBD5E1' }]}>
+                    <Ionicons name="camera-outline" size={11} color="#475569" />
+                    <Text style={[styles.faceVerifiedText, { color: '#475569' }]}>Selfie (No Ref)</Text>
                   </View>
                 ) : null}
               </View>
@@ -578,7 +596,20 @@ export default function AdminShiftsScreen() {
                           color={selectedShift.startFaceVerified ? '#16A34A' : '#D97706'}
                         />
                         <Text style={styles.verifyPillText}>
-                          Start Selfie: {selectedShift.startFaceVerified ? 'Verified' : 'Unverified'}
+                          Start Selfie:{' '}
+                          {selectedShift.startFaceVerified
+                            ? `Face Match${
+                                typeof selectedShift.startFaceConfidence === 'number'
+                                  ? ` (${Math.round(selectedShift.startFaceConfidence * 100)}%)`
+                                  : ''
+                              }`
+                            : selectedShift.startFaceMethod === 'PASSWORD_BACKUP'
+                            ? 'Password Backup'
+                            : selectedShift.startFaceMethod === 'FINGERPRINT_BACKUP'
+                            ? 'Fingerprint Backup'
+                            : selectedShift.startFaceMethod === 'SELFIE_NO_REFERENCE'
+                            ? 'Captured (No Ref)'
+                            : 'Unverified'}
                         </Text>
                       </View>
                       {!isModalOpen ? (
@@ -589,7 +620,20 @@ export default function AdminShiftsScreen() {
                             color={selectedShift.endFaceVerified ? '#16A34A' : '#64748B'}
                           />
                           <Text style={styles.verifyPillText}>
-                            End Selfie: {selectedShift.endFaceVerified ? 'Verified' : 'Not recorded'}
+                            End Selfie:{' '}
+                            {selectedShift.endFaceVerified
+                              ? `Face Match${
+                                  typeof selectedShift.endFaceConfidence === 'number'
+                                    ? ` (${Math.round(selectedShift.endFaceConfidence * 100)}%)`
+                                    : ''
+                                }`
+                              : selectedShift.endFaceMethod === 'PASSWORD_BACKUP'
+                              ? 'Password Backup'
+                              : selectedShift.endFaceMethod === 'FINGERPRINT_BACKUP'
+                              ? 'Fingerprint Backup'
+                              : selectedShift.endFaceMethod === 'ADMIN_FORCE_END'
+                              ? 'Closed by Admin'
+                              : 'Not recorded'}
                           </Text>
                         </View>
                       ) : null}
@@ -598,6 +642,32 @@ export default function AdminShiftsScreen() {
                         <Text style={styles.verifyPillText}>{distInfo.sourceLabel}</Text>
                       </View>
                     </View>
+
+                    {(selectedShift.startFacePhoto && selectedShift.startFacePhoto.startsWith('http')) ||
+                    (selectedShift.endFacePhoto && selectedShift.endFacePhoto.startsWith('http')) ? (
+                      <View style={{ flexDirection: 'row', gap: Spacing.sm, marginBottom: Spacing.sm }}>
+                        {selectedShift.startFacePhoto && selectedShift.startFacePhoto.startsWith('http') ? (
+                          <View style={{ flex: 1, backgroundColor: '#FAF8F5', padding: 8, borderRadius: 10, borderWidth: 1, borderColor: Colors.light.border, alignItems: 'center' }}>
+                            <Image
+                              source={{ uri: selectedShift.startFacePhoto }}
+                              style={{ width: 64, height: 64, borderRadius: 32, marginBottom: 4 }}
+                              resizeMode="cover"
+                            />
+                            <Text style={{ fontSize: 11, fontWeight: '600', color: Colors.light.textSecondary }}>Start Selfie</Text>
+                          </View>
+                        ) : null}
+                        {selectedShift.endFacePhoto && selectedShift.endFacePhoto.startsWith('http') ? (
+                          <View style={{ flex: 1, backgroundColor: '#FAF8F5', padding: 8, borderRadius: 10, borderWidth: 1, borderColor: Colors.light.border, alignItems: 'center' }}>
+                            <Image
+                              source={{ uri: selectedShift.endFacePhoto }}
+                              style={{ width: 64, height: 64, borderRadius: 32, marginBottom: 4 }}
+                              resizeMode="cover"
+                            />
+                            <Text style={{ fontSize: 11, fontWeight: '600', color: Colors.light.textSecondary }}>End Selfie</Text>
+                          </View>
+                        ) : null}
+                      </View>
+                    ) : null}
 
                     {/* 4-Column Time & Route Summary */}
                     <Card style={styles.modalAuditCard}>

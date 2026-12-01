@@ -70,7 +70,7 @@ export default function SellerDashboardScreen() {
   const [endShiftModalVisible, setEndShiftModalVisible] = useState(false);
   const [shiftAuthModalVisible, setShiftAuthModalVisible] = useState(false);
   const [faceModalVisible, setFaceModalVisible] = useState(false);
-  const [faceModalMode, setFaceModalMode] = useState<'START' | 'END' | 'REGISTER'>('START');
+  const [faceModalMode, setFaceModalMode] = useState<'START' | 'END'>('START');
   const [currentLocation, setCurrentLocation] = useState<LocationResult | null>(null);
   const [isAcquiringLocation, setIsAcquiringLocation] = useState(false);
   const [gpsTraveledDistanceKm, setGpsTraveledDistanceKm] = useState<number>(0);
@@ -156,20 +156,6 @@ export default function SellerDashboardScreen() {
     loadDashboard
   );
 
-  // First-time login registration check: prompt user to register Face ID if not enrolled
-  useEffect(() => {
-    if (!userId) return;
-    let isMounted = true;
-    draftStorage.getFaceRegistration(userId).then((registered) => {
-      if (isMounted && !registered && !(user as any)?.facePhotoUrl) {
-        fetchLiveLocation();
-        setFaceModalMode('REGISTER');
-        setFaceModalVisible(true);
-      }
-    }).catch(() => {});
-    return () => { isMounted = false; };
-  }, [userId, (user as any)?.facePhotoUrl, fetchLiveLocation]);
-
   const onRefresh = useCallback(() => {
     setRefreshing(true);
     loadDashboard();
@@ -199,10 +185,12 @@ export default function SellerDashboardScreen() {
   function handleInitiateStartShift() {
     if (isShiftSubmitting) return;
     setStartShiftModalVisible(false);
-    setShiftAuthModalVisible(true);
+    setFaceModalMode('START');
+    setFaceModalVisible(true);
   }
 
-  async function handleVerifiedShiftStart(authResult: ShiftAuthResult) {
+  async function handleVerifiedShiftStart(authResult: FaceVerificationResult | ShiftAuthResult) {
+    setFaceModalVisible(false);
     setShiftAuthModalVisible(false);
     setIsShiftSubmitting(true);
 
@@ -224,16 +212,19 @@ export default function SellerDashboardScreen() {
       return;
     }
 
+    const r = authResult as any;
     try {
       const res = await sellerApi.startShift({
         startOdometerKm: 0,
         latitude: loc.latitude,
         longitude: loc.longitude,
         address: loc.address || 'Beat route starting location',
-        faceVerified: authResult?.faceVerified ?? true,
-        facePhoto: authResult?.facePhoto || (authResult.method === 'FINGERPRINT' ? 'biometric_fingerprint_start' : 'mobile_password_start'),
-        faceConfidence: authResult?.confidence ?? 1.0,
-        faceMethod: authResult?.method === 'FINGERPRINT' ? 'FINGERPRINT_BIOMETRIC' : 'MOBILE_PASSWORD',
+        faceVerified: r?.faceVerified ?? false,
+        facePhoto: r?.facePhoto || '',
+        faceConfidence: r?.faceConfidence ?? r?.confidence ?? 1.0,
+        faceMethod: r?.faceMethod || (r?.method === 'FINGERPRINT' ? 'FINGERPRINT_BACKUP' : r?.method === 'MOBILE_PASSWORD' ? 'PASSWORD_BACKUP' : 'FACE_MATCH_VERIFIED'),
+        faceVerificationToken: r?.faceVerificationToken,
+        backupPassword: r?.backupPassword,
       });
 
       const startedShift = (res as any)?.shift || (res as any)?.data?.shift || (res as any)?.data || res;
@@ -251,7 +242,12 @@ export default function SellerDashboardScreen() {
         }
       }
       setOdometerKm('');
-      const authLabel = authResult.method === 'FINGERPRINT' ? 'fingerprint verification' : 'mobile password';
+      const authLabel =
+        r?.faceMethod === 'PASSWORD_BACKUP'
+          ? 'password backup'
+          : r?.faceMethod === 'FINGERPRINT_BACKUP'
+          ? 'fingerprint backup'
+          : 'live face verification';
       const areaLabel = formatShortAddressLabel(loc.address, loc.street || 'Location verified');
       Alert.alert(
         'Shift Started',
@@ -259,7 +255,12 @@ export default function SellerDashboardScreen() {
       );
       loadDashboard();
     } catch (err: any) {
-      console.warn('Shift start API error, falling back to local active shift:', err);
+      const status = err?.statusCode || err?.status;
+      if (typeof status === 'number' && status >= 400 && status < 500) {
+        Alert.alert('Verification Failed', err?.message || 'Shift start verification failed. Please retry.');
+        return;
+      }
+      console.warn('Shift start API offline error, falling back to local active shift:', err);
       const fallbackShift: Shift = {
         id: `shift_local_${Date.now()}`,
         sellerId: userId || 'local_user',
@@ -303,28 +304,11 @@ export default function SellerDashboardScreen() {
     setFaceModalVisible(true);
   }
 
-  async function handleVerifiedFaceAction(faceResult: FaceVerificationResult) {
+  async function handleVerifiedFaceAction(faceResult: FaceVerificationResult | ShiftAuthResult) {
     setFaceModalVisible(false);
-    if (faceModalMode === 'REGISTER') {
-      if (userId) {
-        await draftStorage.saveFaceRegistration(userId, {
-          userId,
-          facePhoto: faceResult.facePhoto,
-          registeredAt: new Date().toISOString(),
-          address: currentLocation?.address || 'Indore, Madhya Pradesh',
-          street: currentLocation?.street || undefined,
-          area: currentLocation?.village || undefined,
-          city: currentLocation?.district || undefined,
-          state: currentLocation?.state || undefined,
-          pincode: currentLocation?.pincode || undefined,
-          latitude: currentLocation?.latitude,
-          longitude: currentLocation?.longitude,
-        });
-        Alert.alert(
-          'User Registered Successfully',
-          'Your Face ID and work location have been registered successfully! You can now start duty shifts.'
-        );
-      }
+    setShiftAuthModalVisible(false);
+    if (faceModalMode === 'START') {
+      await handleVerifiedShiftStart(faceResult);
       return;
     }
 
@@ -351,6 +335,7 @@ export default function SellerDashboardScreen() {
         ? calculateWaypointRouteKm(buildShiftWaypoints(currentShift, loc))
         : gpsTraveledDistanceKm;
 
+      const r = faceResult as any;
       const res = await sellerApi.endShift({
         shiftId: currentShift?.id,
         endOdometerKm: estimatedRouteKm,
@@ -359,10 +344,12 @@ export default function SellerDashboardScreen() {
         address: loc.address || (shiftRemarks ? `Closing notes: ${shiftRemarks}` : undefined),
         notes: shiftRemarks || undefined,
         remarks: shiftRemarks || undefined,
-        faceVerified: faceResult?.faceVerified ?? true,
-        facePhoto: faceResult?.facePhoto || 'verified_selfie_end',
-        faceConfidence: faceResult?.faceConfidence ?? 0.98,
-        faceMethod: faceResult?.faceMethod || 'FACE_ID_BIOMETRIC',
+        faceVerified: r?.faceVerified ?? false,
+        facePhoto: r?.facePhoto || '',
+        faceConfidence: r?.faceConfidence ?? r?.confidence ?? 1.0,
+        faceMethod: r?.faceMethod || (r?.method === 'FINGERPRINT' ? 'FINGERPRINT_BACKUP' : r?.method === 'MOBILE_PASSWORD' ? 'PASSWORD_BACKUP' : 'FACE_MATCH_VERIFIED'),
+        faceVerificationToken: r?.faceVerificationToken,
+        backupPassword: r?.backupPassword,
       });
 
       const closedShift = (res as any)?.shift || (res as any)?.data?.shift || (res as any)?.data || res;
@@ -829,18 +816,19 @@ export default function SellerDashboardScreen() {
         </KeyboardAvoidingView>
       </Modal>
 
-      {/* Mobile Password & Fingerprint Duty Shift Start Verification Modal */}
+      {/* Backup Verification Modal (Fingerprint / Mobile Password) for Duty Shift */}
       <ShiftAuthVerificationModal
         visible={shiftAuthModalVisible}
-        mode="START"
+        mode={faceModalMode}
+        defaultTab="PASSWORD"
         locationAddress={currentLocation?.address || undefined}
         userName={user?.name || 'Field Officer'}
         userRole={role || 'SELLER'}
         onClose={() => setShiftAuthModalVisible(false)}
-        onVerified={handleVerifiedShiftStart}
+        onVerified={handleVerifiedFaceAction}
       />
 
-      {/* Biometric / Face Selfie Verification Modal for Shift End & First-Time Registration */}
+      {/* Live Selfie Verification Modal (Strictly Duty Shift Attendance Only) */}
       <FaceVerificationModal
         visible={faceModalVisible}
         mode={faceModalMode}
@@ -848,6 +836,10 @@ export default function SellerDashboardScreen() {
         userRole={role || 'SELLER'}
         onClose={() => setFaceModalVisible(false)}
         onVerified={handleVerifiedFaceAction}
+        onBackupFallback={() => {
+          setFaceModalVisible(false);
+          setShiftAuthModalVisible(true);
+        }}
       />
 
       {/* Background Shift Submitting Overlay */}

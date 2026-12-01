@@ -45,6 +45,8 @@ export interface PublicUser {
   alternatePhone?: string | null;
   address?: string | null;
   pincode?: string | null;
+  facePhotoUrl?: string | null;
+  hasFaceEnrolled?: boolean;
   permissions?: string[];
   createdAt?: string;
   updatedAt?: string;
@@ -498,11 +500,15 @@ export interface Shift {
   startAddress?: string | null;
   startFaceVerified?: boolean | null;
   startFacePhoto?: string | null;
+  startFaceConfidence?: number | null;
+  startFaceMethod?: string | null;
   endLatitude?: number | null;
   endLongitude?: number | null;
   endAddress?: string | null;
   endFaceVerified?: boolean | null;
   endFacePhoto?: string | null;
+  endFaceConfidence?: number | null;
+  endFaceMethod?: string | null;
   totalDistanceKm?: number;
   territory?: string | null;
   notes?: string | null;
@@ -528,6 +534,16 @@ export interface ShiftSummary {
   totalDurationMins: number;
 }
 
+export interface VerifyShiftFaceResponse {
+  verified: boolean;
+  matched: boolean;
+  noReferenceRegistered: boolean;
+  confidence: number;
+  method: string;
+  photoUrl: string;
+  verificationToken: string;
+}
+
 export interface StartShiftPayload {
   startOdometerKm?: number;
   startLatitude?: number;
@@ -541,6 +557,8 @@ export interface StartShiftPayload {
   facePhoto?: string;
   faceConfidence?: number;
   faceMethod?: string;
+  faceVerificationToken?: string;
+  backupPassword?: string;
 }
 
 export interface CheckInPayload {
@@ -580,6 +598,8 @@ export interface EndShiftPayload {
   facePhoto?: string;
   faceConfidence?: number;
   faceMethod?: string;
+  faceVerificationToken?: string;
+  backupPassword?: string;
 }
 
 // ----------------------------------------------------
