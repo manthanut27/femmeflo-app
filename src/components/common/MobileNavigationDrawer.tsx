@@ -225,7 +225,7 @@ export function MobileNavigationDrawer({ visible, onClose }: MobileNavigationDra
                 route: '/(seller)/customers',
               },
               {
-                title: 'My Packets',
+                title: 'My Stock',
                 subtitle: 'Packets with me',
                 icon: 'cube-outline',
                 route: '/(seller)/inventory',

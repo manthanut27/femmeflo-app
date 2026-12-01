@@ -351,19 +351,7 @@ export default function SellerIncentivesScreen() {
                       showWhenUnset={false}
                     />
 
-                    <Card style={styles.targetGuideCard}>
-                      <View style={styles.targetGuideHeader}>
-                        <Ionicons name="checkmark-circle-outline" size={18} color={BrandColors.green.primary} />
-                        <Text style={styles.targetGuideTitle}>How Target Earnings Work</Text>
-                      </View>
-                      <Text style={styles.targetGuideText}>
-                        You earn ₹{(ratePaise / 100).toFixed(2)} per packet on every confirmed sale. Reaching{' '}
-                        {targetProgress?.targetPackets ?? 0} packets within the{' '}
-                        {targetProgress?.period === 'DAILY' ? 'day' : 'month'} unlocks your extra{' '}
-                        {targetProgress?.bonusPaise ? formatRupees(targetProgress.bonusPaise) : ''} target bonus
-                        automatically.
-                      </Text>
-                    </Card>
+                   
                   </>
                 ) : (
                   <EmptyState
