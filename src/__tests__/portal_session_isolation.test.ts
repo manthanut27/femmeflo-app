@@ -44,6 +44,13 @@ describe('Manager & Seller Strict Portal Isolation', () => {
     assert.ok(!managerDashboardSrc.includes('/(seller)/'));
     assert.ok(managerDashboardSrc.includes('/(manager)/attendance'));
     assert.ok(managerDashboardSrc.includes('/(manager)/sales/new'));
+    assert.ok(managerDashboardSrc.includes('<StatCard'));
+    assert.ok(managerDashboardSrc.includes('Area Stock & Officer Balances'));
+    assert.ok(managerDashboardSrc.includes('Recent Sales'));
+    assert.ok(managerDashboardSrc.includes('Recent Team Shifts'));
+    assert.ok(!managerDashboardSrc.includes('Quick Actions'));
+    assert.ok(managerDashboardSrc.includes('/(manager)/shifts'));
+    assert.ok(managerDashboardSrc.includes('/(manager)/inventory'));
 
     const managerShiftsSrc = fs.readFileSync(path.join(appRoot, 'src/app/(manager)/shifts/index.tsx'), 'utf8');
     assert.ok(!managerShiftsSrc.includes('/(seller)/'));

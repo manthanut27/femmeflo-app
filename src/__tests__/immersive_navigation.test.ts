@@ -43,6 +43,25 @@ describe('Immersive Navigation & Auto-Hide Suite', () => {
     // Tab interaction
     assert.match(code, /type:\s*['"]tabPress['"]/, 'Must emit tabPress navigation events');
     assert.match(code, /resetInactivityTimer\(\)/, 'Must reset inactivity timer on tab interaction');
+
+    const contextCode = readFile('src/context/ImmersiveNavigationContext.tsx');
+    assert.match(
+      contextCode,
+      /hideAppTabBar\s*=\s*false/,
+      'App bottom navigation bar must remain visible while only mobile system bars auto-hide'
+    );
+
+    const mainActivityCode = readFile('android/app/src/main/java/com/femmeflo/app/MainActivity.kt');
+    assert.match(
+      mainActivityCode,
+      /BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE/,
+      'Android MainActivity must enable sticky-immersive swipe-to-reveal transient bars'
+    );
+    assert.match(
+      mainActivityCode,
+      /WindowInsetsCompat\.Type\.navigationBars\(\)/,
+      'Android MainActivity must auto-hide the mobile 3-button / system navigation bar'
+    );
   });
 
   it('verifies RootLayout integrates ImmersiveNavigationProvider', () => {

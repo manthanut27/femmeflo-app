@@ -1,6 +1,6 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useFocusEffect, useRouter } from 'expo-router';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   DeviceEventEmitter,
   Platform,
@@ -14,10 +14,28 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { managerApi } from '@/api/manager';
 import { useRealtimeSync } from '@/hooks/useRealtimeSync';
-import type { ManagerDashboardData } from '@/api/types';
+import type { ManagerDashboardData, ManagerInventoryData, SaleItem, Shift } from '@/api/types';
 import { MobileNavigationDrawer } from '@/components/common/MobileNavigationDrawer';
+import { Badge } from '@/components/ui/Badge';
+import { Card } from '@/components/ui/Card';
+import { StatCardSkeleton } from '@/components/ui/LoadingSkeleton';
+import { StatCard } from '@/components/ui/StatCard';
+import { BrandColors, Colors, Radius, Spacing } from '@/constants/theme';
 import { useAuth } from '@/context/AuthContext';
+import { formatDateIST, formatTimeIST } from '@/utils/dateUtils';
 import { acquireGpsCoordinates } from '@/utils/locationUtils';
+import {
+  canMonitorStock,
+  canViewInventory,
+} from '@/utils/permissions';
+
+interface SellerStockSummaryRow {
+  id: string;
+  name: string;
+  assigned: number;
+  sold: number;
+  remaining: number;
+}
 
 export default function ManagerDashboardScreen() {
   const insets = useSafeAreaInsets();
@@ -25,11 +43,16 @@ export default function ManagerDashboardScreen() {
   const router = useRouter();
 
   const [dashboard, setDashboard] = useState<ManagerDashboardData | null>(null);
+  const [inventory, setInventory] = useState<ManagerInventoryData | null>(null);
+  const [recentSales, setRecentSales] = useState<SaleItem[]>([]);
+  const [recentShifts, setRecentShifts] = useState<Shift[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [currentLocation, setCurrentLocation] = useState('Thane, Maharashtra');
   const [isLocating, setIsLocating] = useState(false);
+
+  const allowStockOverview = canViewInventory(user) || canMonitorStock(user);
 
   const handleNewSale = () => {
     router.push('/(manager)/sales/new' as any);
@@ -37,21 +60,31 @@ export default function ManagerDashboardScreen() {
 
   const loadData = useCallback(async () => {
     try {
-      const res = await managerApi.getDashboard().catch(() => ({
-        totalSellers: 0,
-        activeSellersCount: 0,
-        monthlyRevenuePaise: 0,
-        monthlyPacketsSold: 0,
-        totalCustomers: 0,
-      }));
-      setDashboard(res);
+      const [dashRes, invRes, salesRes, shiftsRes] = await Promise.all([
+        managerApi.getDashboard().catch(() => ({
+          totalSellers: 0,
+          activeSellersCount: 0,
+          monthlyRevenuePaise: 0,
+          monthlyPacketsSold: 0,
+          totalCustomers: 0,
+        })),
+        allowStockOverview
+          ? managerApi.getInventory().catch(() => null)
+          : Promise.resolve(null),
+        managerApi.listSales({ page: 1, pageSize: 4 }).catch(() => ({ items: [] })),
+        managerApi.listShifts({ page: 1, pageSize: 4 }).catch(() => ({ items: [] })),
+      ]);
+      setDashboard(dashRes);
+      setInventory(invRes);
+      setRecentSales(salesRes.items || []);
+      setRecentShifts(shiftsRes.items || []);
     } catch (err) {
       console.warn('Manager dashboard error', err);
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [allowStockOverview]);
 
   useEffect(() => {
     loadData();
@@ -102,6 +135,41 @@ export default function ManagerDashboardScreen() {
     })}`;
   };
 
+  const stockOverview = useMemo(() => {
+    const rawInv = (inventory as any)?.data ?? inventory;
+    const summary = rawInv?.summary || {};
+    const rawSellers: any[] = Array.isArray(rawInv?.sellers) ? rawInv.sellers : [];
+
+    const sellerRows: SellerStockSummaryRow[] = rawSellers
+      .map((entry, idx) => ({
+        id: entry?.seller?.id || entry?.id || `seller-stock-${idx}`,
+        name: entry?.seller?.name || entry?.name || 'Field Officer',
+        assigned: Number(entry?.assigned ?? entry?.totalAssigned ?? 0),
+        sold: Number(entry?.sold ?? entry?.totalSold ?? 0),
+        remaining: Number(entry?.remaining ?? entry?.balance ?? 0),
+      }))
+      .sort((a, b) => a.remaining - b.remaining);
+
+    const totalAssigned = Number(
+      summary?.totalAssigned ?? sellerRows.reduce((s, r) => s + r.assigned, 0)
+    );
+    const totalSold = Number(
+      summary?.totalSold ?? sellerRows.reduce((s, r) => s + r.sold, 0)
+    );
+    const totalRemaining = Number(
+      summary?.totalRemaining ??
+        rawInv?.totalStock ??
+        sellerRows.reduce((s, r) => s + r.remaining, 0)
+    );
+
+    return {
+      totalAssigned,
+      totalSold,
+      totalRemaining,
+      sellerRows: sellerRows.slice(0, 4),
+    };
+  }, [inventory]);
+
   return (
     <View style={styles.container}>
       {/* Top Header with safe area insets */}
@@ -148,7 +216,7 @@ export default function ManagerDashboardScreen() {
       <ScrollView
         contentContainerStyle={[
           styles.scrollContent,
-          { paddingBottom: Math.max(insets.bottom + 85, 110) },
+          { paddingBottom: Math.max(insets.bottom + 100, 125) },
         ]}
         refreshControl={
           <RefreshControl
@@ -272,111 +340,299 @@ export default function ManagerDashboardScreen() {
             </TouchableOpacity>
           </View>
 
-          {/* 2x2 Performance Grid (Side-by-Side Flex Rows) */}
-          <View style={styles.perfGrid}>
-            {/* Row 1: Monthly Revenue & Packets Sold */}
-            <View style={styles.perfRow}>
-              {/* Metric 1: Monthly Revenue */}
+          {/* 2x2 Stat Card Grid */}
+          {loading ? (
+            <View style={styles.perfGrid}>
+              <View style={styles.perfRow}>
+                <StatCardSkeleton />
+                <StatCardSkeleton />
+              </View>
+              <View style={styles.perfRow}>
+                <StatCardSkeleton />
+                <StatCardSkeleton />
+              </View>
+            </View>
+          ) : (
+            <View style={styles.perfGrid}>
+              <View style={styles.perfRow}>
+                <StatCard
+                  title="Monthly Revenue"
+                  value={formatRupees(dashboard?.monthlyRevenuePaise || 0)}
+                  subtitle="Confirmed sales"
+                  icon="wallet-outline"
+                  iconColor="#881337"
+                  iconBg="#FFF1F4"
+                  variant="pink"
+                  onPress={() => router.push('/(manager)/sales' as any)}
+                />
+                <StatCard
+                  title="Packets Sold"
+                  value={(dashboard?.monthlyPacketsSold || 0).toLocaleString('en-IN')}
+                  subtitle="Monthly packets"
+                  icon="cube-outline"
+                  iconColor="#0284C7"
+                  iconBg="#F0F9FF"
+                  accentColor="#0284C7"
+                  onPress={() => router.push('/(manager)/inventory' as any)}
+                />
+              </View>
+
+              <View style={styles.perfRow}>
+                <StatCard
+                  title="Active Sellers"
+                  value={`${dashboard?.activeSellersCount || 0} / ${dashboard?.totalSellers || 0}`}
+                  subtitle="Working today"
+                  icon="people-outline"
+                  iconColor={BrandColors.green.primary}
+                  iconBg={BrandColors.green.subtle}
+                  variant="green"
+                  onPress={() => router.push('/(manager)/sellers' as any)}
+                  animate={false}
+                />
+                <StatCard
+                  title="Total Shops"
+                  value={(dashboard?.totalCustomers || 0).toLocaleString('en-IN')}
+                  subtitle="In your area"
+                  icon="storefront-outline"
+                  iconColor="#E11D48"
+                  iconBg="#FFF1F2"
+                  accentColor="#E11D48"
+                  onPress={() => router.push('/(manager)/customers' as any)}
+                />
+              </View>
+            </View>
+          )}
+
+          {/* 4. Area Stock & Officer Stock Records */}
+          {allowStockOverview ? (
+            <View style={styles.recordsSection}>
+              <View style={styles.sectionHeaderRow}>
+                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                  <Ionicons name="cube-outline" size={18} color="#0284C7" style={{ marginRight: 6 }} />
+                  <Text style={styles.sectionTitle}>Area Stock & Officer Balances</Text>
+                </View>
+                <TouchableOpacity
+                  onPress={() => router.push('/(manager)/inventory' as any)}
+                  activeOpacity={0.7}
+                  accessibilityRole="button"
+                  accessibilityLabel="Manage Area Stock"
+                >
+                  <Text style={styles.viewAllLink}>Manage ›</Text>
+                </TouchableOpacity>
+              </View>
+
+              <Card style={styles.recordCard}>
+                <View style={styles.stockStrip}>
+                  <View style={styles.stockStripCol}>
+                    <Text style={styles.stockStripLabel}>Assigned</Text>
+                    <Text style={styles.stockStripValue}>
+                      {stockOverview.totalAssigned.toLocaleString('en-IN')}
+                    </Text>
+                  </View>
+                  <View style={styles.stockStripDivider} />
+                  <View style={styles.stockStripCol}>
+                    <Text style={styles.stockStripLabel}>Sold</Text>
+                    <Text style={styles.stockStripValue}>
+                      {stockOverview.totalSold.toLocaleString('en-IN')}
+                    </Text>
+                  </View>
+                  <View style={styles.stockStripDivider} />
+                  <View style={styles.stockStripCol}>
+                    <Text style={styles.stockStripLabel}>Remaining</Text>
+                    <Text
+                      style={[
+                        styles.stockStripValue,
+                        { color: stockOverview.totalRemaining <= 20 ? '#D97706' : BrandColors.green.primary },
+                      ]}
+                    >
+                      {stockOverview.totalRemaining.toLocaleString('en-IN')} pkts
+                    </Text>
+                  </View>
+                </View>
+
+                {stockOverview.sellerRows.length > 0 ? (
+                  <View style={styles.recordList}>
+                    {stockOverview.sellerRows.map((row) => {
+                      const isLow = row.remaining <= 20;
+                      return (
+                        <TouchableOpacity
+                          key={row.id}
+                          style={styles.recordRow}
+                          onPress={() => router.push('/(manager)/inventory' as any)}
+                          activeOpacity={0.75}
+                        >
+                          <View style={{ flex: 1, marginRight: 8 }}>
+                            <Text style={styles.recordTitle} numberOfLines={1}>
+                              {row.name}
+                            </Text>
+                            <Text style={styles.recordSub}>
+                              Assigned {row.assigned.toLocaleString('en-IN')} • Sold {row.sold.toLocaleString('en-IN')}
+                            </Text>
+                          </View>
+                          <View style={{ alignItems: 'flex-end' }}>
+                            <Text style={styles.recordValue}>
+                              {row.remaining.toLocaleString('en-IN')} pkts
+                            </Text>
+                            <View
+                              style={[
+                                styles.statusTag,
+                                isLow ? styles.statusTagLow : styles.statusTagOk,
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.statusTagText,
+                                  { color: isLow ? '#B45309' : '#15803D' },
+                                ]}
+                              >
+                                {isLow ? 'LOW STOCK' : 'IN STOCK'}
+                              </Text>
+                            </View>
+                          </View>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                ) : (
+                  <Text style={styles.emptyRecordText}>
+                    No field officer stock allocations recorded yet.
+                  </Text>
+                )}
+              </Card>
+            </View>
+          ) : null}
+
+          {/* 5. Recent Territory Sales Records */}
+          <View style={styles.recordsSection}>
+            <View style={styles.sectionHeaderRow}>
+              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                <Ionicons name="receipt-outline" size={18} color="#881337" style={{ marginRight: 6 }} />
+                <Text style={styles.sectionTitle}>Recent Sales</Text>
+              </View>
               <TouchableOpacity
-                style={styles.metricCard}
                 onPress={() => router.push('/(manager)/sales' as any)}
-                activeOpacity={0.8}
+                activeOpacity={0.7}
                 accessibilityRole="button"
-                accessibilityLabel="Monthly Revenue"
+                accessibilityLabel="View All Territory Sales"
               >
-                <View style={styles.metricTopRow}>
-                  <View style={[styles.metricIconBadge, { backgroundColor: '#FFF1F4' }]}>
-                    <Ionicons name="wallet-outline" size={17} color="#881337" />
-                  </View>
-                  <View style={[styles.metricTrendCircle, { backgroundColor: '#F0FDF4' }]}>
-                    <Ionicons name="arrow-up-outline" size={13} color="#16A34A" />
-                  </View>
-                </View>
-                <Text style={styles.metricLabel}>Monthly Revenue</Text>
-                <Text style={styles.metricValue} numberOfLines={1} adjustsFontSizeToFit>
-                  {loading ? '₹0.00' : formatRupees(dashboard?.monthlyRevenuePaise || 0)}
-                </Text>
-                <Text style={styles.metricFooter}>Total sales</Text>
-                <View style={[styles.metricGlowAccent, { backgroundColor: '#22C55E' }]} />
-              </TouchableOpacity>
-
-              {/* Metric 2: Packets Sold */}
-              <TouchableOpacity
-                style={styles.metricCard}
-                onPress={() => router.push('/(manager)/inventory' as any)}
-                activeOpacity={0.8}
-                accessibilityRole="button"
-                accessibilityLabel="Packets Sold"
-              >
-                <View style={styles.metricTopRow}>
-                  <View style={[styles.metricIconBadge, { backgroundColor: '#F0F9FF' }]}>
-                    <Ionicons name="cube-outline" size={17} color="#0284C7" />
-                  </View>
-                  <View style={[styles.metricTrendCircle, { backgroundColor: '#F0F9FF' }]}>
-                    <Ionicons name="arrow-up-outline" size={13} color="#0284C7" />
-                  </View>
-                </View>
-                <Text style={styles.metricLabel}>Packets Sold</Text>
-                <Text style={styles.metricValue} numberOfLines={1} adjustsFontSizeToFit>
-                  {loading ? '0' : (dashboard?.monthlyPacketsSold || 0).toLocaleString()}
-                </Text>
-                <Text style={styles.metricFooter}>Total packets</Text>
-                <View style={[styles.metricGlowAccent, { backgroundColor: '#38BDF8' }]} />
+                <Text style={styles.viewAllLink}>View All ›</Text>
               </TouchableOpacity>
             </View>
 
-            {/* Row 2: Active Sellers & Shops */}
-            <View style={styles.perfRow}>
-              {/* Metric 3: Active Sellers */}
-              <TouchableOpacity
-                style={styles.metricCard}
-                onPress={() => router.push('/(manager)/sellers' as any)}
-                activeOpacity={0.8}
-                accessibilityRole="button"
-                accessibilityLabel="Active Sellers"
-              >
-                <View style={styles.metricTopRow}>
-                  <View style={[styles.metricIconBadge, { backgroundColor: '#F0FDF4' }]}>
-                    <Ionicons name="people-outline" size={17} color="#16A34A" />
-                  </View>
-                  <View style={[styles.metricTrendCircle, { backgroundColor: '#F0FDF4' }]}>
-                    <Ionicons name="sync-outline" size={13} color="#16A34A" />
-                  </View>
+            <Card style={styles.recordCard}>
+              {recentSales.length === 0 ? (
+                <Text style={styles.emptyRecordText}>No sales orders recorded in your area yet.</Text>
+              ) : (
+                <View style={styles.recordListFlush}>
+                  {recentSales.map((sale, idx) => {
+                    const amtPaise = sale.totalAmountPaise ?? sale.totalPaise ?? 0;
+                    const pkts = sale.quantity ?? sale.packetCount ?? 0;
+                    const sellerName = (sale as any)?.seller?.name || 'Field Sale';
+                    return (
+                      <TouchableOpacity
+                        key={sale.id}
+                        style={[
+                          styles.recordRow,
+                          idx < recentSales.length - 1 && styles.recordRowBorder,
+                        ]}
+                        onPress={() => router.push(`/(manager)/sales/${sale.id}` as any)}
+                        activeOpacity={0.75}
+                      >
+                        <View style={{ flex: 1, marginRight: 8 }}>
+                          <Text style={styles.recordTitle} numberOfLines={1}>
+                            {sale.customer?.shopName || 'Retail Store'}
+                          </Text>
+                          <Text style={styles.recordSub} numberOfLines={1}>
+                            {sellerName} • {pkts} pkts • {sale.paymentMode === 'BANK' ? 'UPI / BANK' : sale.paymentMode}
+                          </Text>
+                        </View>
+                        <View style={{ alignItems: 'flex-end', gap: 3 }}>
+                          <Text style={[styles.recordValue, { color: BrandColors.green.primary }]}>
+                            {formatRupees(amtPaise)}
+                          </Text>
+                          <Badge label={sale.status} variant={sale.status as any} size="sm" />
+                        </View>
+                      </TouchableOpacity>
+                    );
+                  })}
                 </View>
-                <Text style={styles.metricLabel}>Active Sellers</Text>
-                <Text style={styles.metricValue} numberOfLines={1} adjustsFontSizeToFit>
-                  {loading
-                    ? '0 / 0'
-                    : `${dashboard?.activeSellersCount || 0} / ${dashboard?.totalSellers || 0}`}
-                </Text>
-                <Text style={styles.metricFooter}>Working today</Text>
-                <View style={[styles.metricGlowAccent, { backgroundColor: '#4ADE80' }]} />
-              </TouchableOpacity>
+              )}
+            </Card>
+          </View>
 
-              {/* Metric 4: Shops */}
+          {/* 6. Recent Team Shifts / Attendance Records */}
+          <View style={styles.recordsSection}>
+            <View style={styles.sectionHeaderRow}>
+              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                <Ionicons name="time-outline" size={18} color={BrandColors.green.primary} style={{ marginRight: 6 }} />
+                <Text style={styles.sectionTitle}>Recent Team Shifts</Text>
+              </View>
               <TouchableOpacity
-                style={styles.metricCard}
-                onPress={() => router.push('/(manager)/customers' as any)}
-                activeOpacity={0.8}
+                onPress={() => router.push('/(manager)/shifts' as any)}
+                activeOpacity={0.7}
                 accessibilityRole="button"
-                accessibilityLabel="Shops"
+                accessibilityLabel="View All Team Shifts"
               >
-                <View style={styles.metricTopRow}>
-                  <View style={[styles.metricIconBadge, { backgroundColor: '#FFF1F2' }]}>
-                    <Ionicons name="storefront-outline" size={17} color="#E11D48" />
-                  </View>
-                  <View style={[styles.metricTrendCircle, { backgroundColor: '#FFF1F2' }]}>
-                    <Ionicons name="storefront" size={12} color="#E11D48" />
-                  </View>
-                </View>
-                <Text style={styles.metricLabel}>Shops</Text>
-                <Text style={styles.metricValue} numberOfLines={1} adjustsFontSizeToFit>
-                  {loading ? '0' : (dashboard?.totalCustomers || 0).toLocaleString()}
-                </Text>
-                <Text style={styles.metricFooter}>Total shops</Text>
-                <View style={[styles.metricGlowAccent, { backgroundColor: '#FB7185' }]} />
+                <Text style={styles.viewAllLink}>View All ›</Text>
               </TouchableOpacity>
             </View>
+
+            <Card style={styles.recordCard}>
+              {recentShifts.length === 0 ? (
+                <Text style={styles.emptyRecordText}>No team duty shifts recorded yet.</Text>
+              ) : (
+                <View style={styles.recordListFlush}>
+                  {recentShifts.map((shift, idx) => {
+                    const officerName =
+                      (shift as any)?.seller?.name ||
+                      (shift as any)?.sellerName ||
+                      'Field Officer';
+                    const isActiveShift = shift.status === 'ACTIVE';
+                    const timeStr = shift.startTime
+                      ? `${formatDateIST(shift.startTime, 'short')} • ${formatTimeIST(shift.startTime)}`
+                      : 'Recent shift';
+                    return (
+                      <TouchableOpacity
+                        key={shift.id}
+                        style={[
+                          styles.recordRow,
+                          idx < recentShifts.length - 1 && styles.recordRowBorder,
+                        ]}
+                        onPress={() => router.push('/(manager)/shifts' as any)}
+                        activeOpacity={0.75}
+                      >
+                        <View style={{ flex: 1, marginRight: 8 }}>
+                          <Text style={styles.recordTitle} numberOfLines={1}>
+                            {officerName}
+                          </Text>
+                          <Text style={styles.recordSub} numberOfLines={1}>
+                            {timeStr}
+                            {typeof (shift as any)?.totalDistanceKm === 'number'
+                              ? ` • ${(shift as any).totalDistanceKm} km`
+                              : ''}
+                          </Text>
+                        </View>
+                        <View
+                          style={[
+                            styles.statusTag,
+                            isActiveShift ? styles.statusTagOk : styles.statusTagNeutral,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.statusTagText,
+                              { color: isActiveShift ? '#15803D' : '#475569' },
+                            ]}
+                          >
+                            {isActiveShift ? 'ON DUTY' : 'ENDED'}
+                          </Text>
+                        </View>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              )}
+            </Card>
           </View>
 
         </View>
@@ -656,124 +912,105 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#881337',
   },
-  quickActionsSub: {
-    fontSize: 12,
-    color: '#64748B',
-    marginTop: 2,
-  },
   perfGrid: {
-    marginBottom: 16,
+    gap: 12,
+    marginBottom: 18,
+    width: '100%',
   },
   perfRow: {
     flexDirection: 'row',
     gap: 12,
-    marginBottom: 12,
+    width: '100%',
   },
-  metricCard: {
-    flex: 1,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    position: 'relative',
-    overflow: 'hidden',
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.04,
-    shadowRadius: 4,
-    elevation: 2,
-    minHeight: 114,
-    justifyContent: 'space-between',
-  },
-  metricTopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 8,
-  },
-  metricIconBadge: {
-    width: 32,
-    height: 32,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  metricTrendCircle: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  metricLabel: {
-    fontSize: 12,
-    color: '#64748B',
-    fontWeight: '600',
-  },
-  metricValue: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: '#0F172A',
-    marginTop: 3,
-    marginBottom: 2,
-  },
-  metricFooter: {
-    fontSize: 11,
-    color: '#94A3B8',
-  },
-  metricGlowAccent: {
-    position: 'absolute',
-    bottom: -16,
-    right: -16,
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    opacity: 0.16,
-  },
-  actionsGrid: {
+  recordsSection: {
     marginBottom: 16,
   },
-  actionsRow: {
-    flexDirection: 'row',
-    gap: 12,
-    marginBottom: 12,
+  recordCard: {
+    padding: Spacing.md,
   },
-  actionCard: {
-    flex: 1,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    padding: 12,
+  stockStrip: {
     flexDirection: 'row',
     alignItems: 'center',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.04,
-    shadowRadius: 3,
-    elevation: 2,
+    backgroundColor: Colors.light.surfaceMuted,
+    borderRadius: Radius.md,
+    paddingVertical: Spacing.sm,
+    paddingHorizontal: Spacing.xs,
+    marginBottom: Spacing.xs,
   },
-  actionIconCircle: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 10,
-  },
-  actionCardTextWrap: {
+  stockStripCol: {
     flex: 1,
-    marginRight: 4,
+    alignItems: 'center',
   },
-  actionCardTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#0F172A',
+  stockStripDivider: {
+    width: 1,
+    height: 26,
+    backgroundColor: Colors.light.border,
   },
-  actionCardDesc: {
+  stockStripLabel: {
     fontSize: 11,
-    color: '#64748B',
+    fontWeight: '600',
+    color: Colors.light.textMuted,
+  },
+  stockStripValue: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: Colors.light.heading,
     marginTop: 2,
+  },
+  recordList: {
+    borderTopWidth: 1,
+    borderTopColor: Colors.light.borderSubtle,
+    paddingTop: Spacing.xs,
+  },
+  recordListFlush: {},
+  recordRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 8,
+  },
+  recordRowBorder: {
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.light.borderSubtle,
+  },
+  recordTitle: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: Colors.light.heading,
+  },
+  recordSub: {
+    fontSize: 11.5,
+    color: Colors.light.textSecondary,
+    marginTop: 2,
+  },
+  recordValue: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: Colors.light.heading,
+  },
+  statusTag: {
+    marginTop: 2,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: Radius.full,
+  },
+  statusTagOk: {
+    backgroundColor: '#DCFCE7',
+  },
+  statusTagLow: {
+    backgroundColor: '#FEF3C7',
+  },
+  statusTagNeutral: {
+    backgroundColor: '#F1F5F9',
+  },
+  statusTagText: {
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  emptyRecordText: {
+    fontSize: 12.5,
+    color: Colors.light.textMuted,
+    textAlign: 'center',
+    paddingVertical: Spacing.sm,
   },
 });
