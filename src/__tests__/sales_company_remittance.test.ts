@@ -63,6 +63,8 @@ describe('Sales Company Remittance & Bulk Complete Contracts', () => {
     assert.ok(sellerSalesListSrc.includes('Deposit Payment'));
     assert.ok(sellerSalesListSrc.includes('Collect Payment'));
     assert.ok(sellerSalesListSrc.includes('<RemittanceActionModal'));
+    assert.ok(sellerSalesListSrc.includes('useSafeAreaInsets'));
+    assert.ok(sellerSalesListSrc.includes('bottomScrollPadding'));
     assert.ok(!sellerSalesListSrc.includes('Send to Co.'));
     assert.ok(!sellerSalesListSrc.includes('Sent to Co.'));
     assert.ok(!orderCardSrc.includes('Sent to Co.'));

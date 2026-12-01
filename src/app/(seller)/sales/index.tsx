@@ -15,6 +15,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { sellerApi } from '@/api/seller';
 import { useDashboardBackHandler } from '@/hooks/useDashboardBackHandler';
 import { useRealtimeSync } from '@/hooks/useRealtimeSync';
@@ -44,6 +45,8 @@ const STATUS_FILTERS: Array<{ label: string; value: string | null }> = [
 
 export default function SalesListScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const bottomScrollPadding = Math.max(insets.bottom + 100, 125);
   const handleBack = useDashboardBackHandler('/(seller)');
 
   const [viewMode, setViewMode] = useState<'DAILY_REPORT' | 'TRANSACTIONS'>('DAILY_REPORT');
@@ -512,7 +515,8 @@ export default function SalesListScreen() {
       {/* ==================================================== */}
       {viewMode === 'DAILY_REPORT' ? (
         <ScrollView
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={[styles.scrollContent, { paddingBottom: bottomScrollPadding }]}
+          scrollIndicatorInsets={{ bottom: bottomScrollPadding }}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[BrandColors.pink.primary]} />}
         >
           <View style={styles.contentWrapper}>
@@ -771,7 +775,8 @@ export default function SalesListScreen() {
               data={dateFilteredSales}
               keyExtractor={(item) => item.id}
               renderItem={renderTransactionItem}
-              contentContainerStyle={styles.listContent}
+              contentContainerStyle={[styles.listContent, { paddingBottom: bottomScrollPadding }]}
+              scrollIndicatorInsets={{ bottom: bottomScrollPadding }}
               onEndReached={onEndReached}
               onEndReachedThreshold={0.4}
               refreshControl={
