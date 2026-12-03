@@ -280,6 +280,7 @@ export const adminApi = {
       return await apiRequest<{ sale: SaleItem }>(`admin/approvals/${saleId}/approve`, {
         method: 'POST',
         body: JSON.stringify({ notes }),
+        timeoutMs: 45000,
       });
     } catch (err) {
       if (isMockMode()) {
@@ -297,6 +298,7 @@ export const adminApi = {
       return await apiRequest<{ sale: SaleItem }>(`admin/approvals/${saleId}/reject`, {
         method: 'POST',
         body: JSON.stringify({ reason }),
+        timeoutMs: 45000,
       });
     } catch (err) {
       if (isMockMode()) {

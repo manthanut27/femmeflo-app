@@ -136,7 +136,7 @@ export class CacheManager {
       tagsToInvalidate.add('dashboard');
     }
 
-    if (clean.includes('sale') || clean.includes('order')) {
+    if (clean.includes('sale') || clean.includes('order') || clean.includes('approval')) {
       tagsToInvalidate.add('sales');
       tagsToInvalidate.add('inventory');
       tagsToInvalidate.add('dashboard');

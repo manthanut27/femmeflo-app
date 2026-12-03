@@ -63,7 +63,7 @@ export async function testBackendHealth(targetUrl?: string): Promise<{ ok: boole
   const healthUrl = `${currentBase.replace(/\/+$/, '')}/health`;
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 6000);
+    const timer = setTimeout(() => controller.abort(), 15000);
     const res = await fetch(healthUrl, { signal: controller.signal });
     clearTimeout(timer);
     if (res.ok) {
@@ -499,16 +499,18 @@ export async function apiRequest<T>(endpoint: string, options: RequestOptions = 
       }
 
       const errorMsg = `${error?.name || ''} ${error?.message || ''}`.toLowerCase();
-      const isNetworkOrAbort =
+      const isTimeout =
         error.name === 'AbortError' ||
+        errorMsg.includes('sockettimeoutexception') ||
+        errorMsg.includes('timeout');
+      const isNetworkOrAbort =
+        isTimeout ||
         errorMsg.includes('network request failed') ||
         errorMsg.includes('failed to fetch') ||
         errorMsg.includes('fetch failed') ||
         errorMsg.includes('noroutetohost') ||
         errorMsg.includes('host unreachable') ||
         errorMsg.includes('connectexception') ||
-        errorMsg.includes('sockettimeoutexception') ||
-        errorMsg.includes('timeout') ||
         errorMsg.includes('networkerror') ||
         errorMsg.includes('failed to connect') ||
         errorMsg.includes('econnrefused') ||
@@ -552,8 +554,17 @@ export async function apiRequest<T>(endpoint: string, options: RequestOptions = 
           return await handleMockRequest<T>(endpoint, options);
         }
 
+        if (isTimeout) {
+          throw new ApiError(
+            `Backend server took too long to respond (> ${Math.round(timeoutMs / 1000)}s). Please refresh to verify status before retrying.`,
+            0,
+            null,
+            true
+          );
+        }
+
         throw new ApiError(
-          `Unable to reach backend server at ${API_BASE_URL}. Please check your internet connection and retry.`,
+          `Unable to reach backend server at ${getApiBaseUrl()}. Please check your internet connection and retry.`,
           0,
           null,
           true
