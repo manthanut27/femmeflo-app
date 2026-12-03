@@ -38,9 +38,11 @@ yarn-error.*
 
 example
 
-# generated native folders
+# generated native & build folders
 /ios
 /android
+/build/
+*.apk
 
 # agent work artifacts
 .gemini/
