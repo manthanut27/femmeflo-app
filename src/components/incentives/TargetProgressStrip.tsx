@@ -3,7 +3,40 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { BorderRadius, BrandColors, Colors, Spacing, Typography } from '@/constants/theme';
 
-export type TargetPeriodType = 'DAILY' | 'MONTHLY';
+export type TargetPeriodType = 'DAILY' | 'WEEKLY' | 'MONTHLY';
+
+export interface TargetPeriodBreakdownBucket {
+  periodKey: string;
+  periodLabel: string;
+  packets: number;
+  revenuePaise: number;
+}
+
+export interface TargetPeriodBreakdown {
+  daily: TargetPeriodBreakdownBucket;
+  weekly: TargetPeriodBreakdownBucket;
+  monthly: TargetPeriodBreakdownBucket;
+  lifetime: {
+    packets: number;
+    revenuePaise: number;
+  };
+}
+
+export interface TargetHistoryEntry {
+  period: TargetPeriodType;
+  periodKey: string;
+  periodLabel: string;
+  targetPackets: number | null;
+  completedPackets: number;
+  remainingPackets: number;
+  completedRevenuePaise: number;
+  progressPercent: number;
+  bonusPaise: number;
+  earnedBonusPaise: number;
+  isAchieved: boolean;
+  isCurrentPeriod: boolean;
+  status: 'ACHIEVED' | 'IN_PROGRESS' | 'MISSED' | 'NO_TARGET';
+}
 
 export interface TargetProgressData {
   hasTarget: boolean;
@@ -17,6 +50,19 @@ export interface TargetProgressData {
   bonusPaise: number;
   earnedBonusPaise: number;
   isAchieved: boolean;
+  periodBreakdown?: TargetPeriodBreakdown;
+}
+
+export function formatTargetPeriodName(period?: TargetPeriodType | string | null): string {
+  if (period === 'DAILY') return 'Daily Target';
+  if (period === 'WEEKLY') return 'Weekly Target';
+  return 'Monthly Target';
+}
+
+export function formatTargetResetNote(period?: TargetPeriodType | string | null): string {
+  if (period === 'DAILY') return 'Resets fresh every day at 12:00 AM IST';
+  if (period === 'WEEKLY') return 'Tracked Monday to Sunday (IST)';
+  return 'Tracked per calendar month (IST)';
 }
 
 interface TargetProgressStripProps {
@@ -59,7 +105,7 @@ export function TargetProgressStrip({
     return null;
   }
 
-  const periodWord = progress.period === 'DAILY' ? 'Daily Target' : 'Monthly Target';
+  const periodWord = formatTargetPeriodName(progress.period);
 
   if (mode === 'compact') {
     if (!progress.hasTarget) {
@@ -287,6 +333,33 @@ export function TargetProgressStrip({
         </View>
       </View>
 
+      {progress.hasTarget ? (
+        <Text style={styles.resetHintText}>{formatTargetResetNote(progress.period)}</Text>
+      ) : null}
+
+      {progress.periodBreakdown ? (
+        <View style={styles.breakdownRow}>
+          <View style={styles.breakdownPill}>
+            <Text style={styles.breakdownPillLabel}>Today</Text>
+            <Text style={styles.breakdownPillVal}>
+              {progress.periodBreakdown.daily.packets.toLocaleString('en-IN')} pkts
+            </Text>
+          </View>
+          <View style={styles.breakdownPill}>
+            <Text style={styles.breakdownPillLabel}>This Week</Text>
+            <Text style={styles.breakdownPillVal}>
+              {progress.periodBreakdown.weekly.packets.toLocaleString('en-IN')} pkts
+            </Text>
+          </View>
+          <View style={styles.breakdownPill}>
+            <Text style={styles.breakdownPillLabel}>This Month</Text>
+            <Text style={styles.breakdownPillVal}>
+              {progress.periodBreakdown.monthly.packets.toLocaleString('en-IN')} pkts
+            </Text>
+          </View>
+        </View>
+      ) : null}
+
       {ratePerPacketPaise !== undefined ? (
         <Text style={styles.earnRuleHint}>
           Earning Rule: {formatRupeesCompact(ratePerPacketPaise)}/packet on confirmed sales
@@ -295,6 +368,105 @@ export function TargetProgressStrip({
             : ''}
         </Text>
       ) : null}
+    </View>
+  );
+}
+
+export function TargetHistoryList({
+  history,
+  emptyMessage = 'No target history recorded yet.',
+}: {
+  history?: TargetHistoryEntry[];
+  emptyMessage?: string;
+}) {
+  if (!history || history.length === 0) {
+    return <Text style={styles.historyEmptyText}>{emptyMessage}</Text>;
+  }
+
+  return (
+    <View style={styles.historyList}>
+      {history.map((entry) => {
+        const barColor =
+          entry.status === 'ACHIEVED'
+            ? Colors.light.success
+            : entry.status === 'IN_PROGRESS'
+              ? BrandColors.pink.primary
+              : Colors.light.textTertiary;
+
+        const badgeBg =
+          entry.status === 'ACHIEVED'
+            ? Colors.light.successBg
+            : entry.status === 'IN_PROGRESS'
+              ? BrandColors.pink.subtle
+              : entry.status === 'MISSED'
+                ? '#FEF2F2'
+                : Colors.light.surfaceSecondary;
+
+        const badgeColor =
+          entry.status === 'ACHIEVED'
+            ? Colors.light.success
+            : entry.status === 'IN_PROGRESS'
+              ? BrandColors.pink.dark
+              : entry.status === 'MISSED'
+                ? Colors.light.danger
+                : Colors.light.textMuted;
+
+        const badgeText =
+          entry.status === 'ACHIEVED'
+            ? 'MET ✓'
+            : entry.status === 'IN_PROGRESS'
+              ? 'TODAY / ACTIVE'
+              : entry.status === 'MISSED'
+                ? 'MISSED'
+                : 'NO TARGET';
+
+        return (
+          <View
+            key={entry.periodKey}
+            style={[
+              styles.historyRowCard,
+              entry.isCurrentPeriod && styles.historyRowCurrent,
+            ]}
+          >
+            <View style={styles.historyTopRow}>
+              <View style={{ flex: 1, marginRight: Spacing.xs }}>
+                <Text style={styles.historyPeriodTitle}>
+                  {entry.periodLabel}
+                  {entry.isCurrentPeriod ? ' (Current)' : ''}
+                </Text>
+                <Text style={styles.historyPeriodSub}>
+                  {formatRupeesCompact(entry.completedRevenuePaise)} sales
+                  {entry.earnedBonusPaise > 0
+                    ? ` • +${formatRupeesCompact(entry.earnedBonusPaise)} bonus`
+                    : ''}
+                </Text>
+              </View>
+              <View style={[styles.historyStatusPill, { backgroundColor: badgeBg }]}>
+                <Text style={[styles.historyStatusText, { color: badgeColor }]}>{badgeText}</Text>
+              </View>
+            </View>
+
+            <View style={styles.historyBottomRow}>
+              <View style={[styles.track, { flex: 1 }]}>
+                <View
+                  style={[
+                    styles.fill,
+                    {
+                      width: `${Math.min(100, Math.max(0, entry.progressPercent))}%`,
+                      backgroundColor: barColor,
+                    },
+                  ]}
+                />
+              </View>
+              <Text style={styles.historyMetricText}>
+                {entry.targetPackets !== null
+                  ? `${entry.completedPackets}/${entry.targetPackets} pkts (${entry.progressPercent}%)`
+                  : `${entry.completedPackets} pkts`}
+              </Text>
+            </View>
+          </View>
+        );
+      })}
     </View>
   );
 }
@@ -569,5 +741,90 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: Colors.light.textSecondary,
     marginTop: Spacing.xs,
+  },
+  resetHintText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: BrandColors.pink.dark,
+  },
+  breakdownRow: {
+    flexDirection: 'row',
+    gap: Spacing.xs,
+  },
+  breakdownPill: {
+    flex: 1,
+    backgroundColor: Colors.light.surfaceSecondary,
+    borderRadius: BorderRadius.sm,
+    paddingVertical: 6,
+    paddingHorizontal: 8,
+    borderWidth: 1,
+    borderColor: Colors.light.border,
+  },
+  breakdownPillLabel: {
+    fontSize: 10,
+    color: Colors.light.textSecondary,
+    fontWeight: '600',
+  },
+  breakdownPillVal: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: Colors.light.text,
+    marginTop: 1,
+  },
+  historyList: {
+    gap: Spacing.xs,
+  },
+  historyEmptyText: {
+    ...Typography.caption,
+    color: Colors.light.textMuted,
+    paddingVertical: Spacing.sm,
+  },
+  historyRowCard: {
+    padding: Spacing.sm,
+    borderRadius: BorderRadius.md,
+    backgroundColor: Colors.light.surface,
+    borderWidth: 1,
+    borderColor: Colors.light.border,
+    gap: 6,
+  },
+  historyRowCurrent: {
+    borderColor: BrandColors.pink.border,
+    backgroundColor: '#FFF9FA',
+  },
+  historyTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  historyPeriodTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: Colors.light.text,
+  },
+  historyPeriodSub: {
+    fontSize: 11,
+    color: Colors.light.textSecondary,
+    marginTop: 1,
+  },
+  historyStatusPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  historyStatusText: {
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  historyBottomRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+  },
+  historyMetricText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: Colors.light.text,
+    minWidth: 100,
+    textAlign: 'right',
   },
 });

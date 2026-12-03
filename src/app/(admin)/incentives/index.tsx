@@ -23,7 +23,7 @@ import type {
   TargetPeriodType,
   UserIncentiveDetails,
 } from '@/api/types';
-import { TargetProgressStrip } from '@/components/incentives/TargetProgressStrip';
+import { TargetHistoryList, TargetProgressStrip } from '@/components/incentives/TargetProgressStrip';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
@@ -42,6 +42,7 @@ import {
   Typography,
 } from '@/constants/theme';
 import { useDashboardBackHandler } from '@/hooks/useDashboardBackHandler';
+import { useRealtimeSync } from '@/hooks/useRealtimeSync';
 
 type SectionTab = 'INCENTIVES' | 'TARGETS';
 type TargetStatusFilter = 'ALL' | 'ASSIGNED' | 'ACHIEVED' | 'UNSET';
@@ -140,6 +141,10 @@ export default function AdminIncentivesScreen() {
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  useRealtimeSync(['SALE_STATUS_UPDATE', 'APPROVAL_UPDATE'], () => {
+    loadData();
+  });
 
   const onRefresh = useCallback(() => {
     setRefreshing(true);
@@ -693,7 +698,13 @@ export default function AdminIncentivesScreen() {
     const outstandingRupees = (outstandingPaise / 100).toFixed(2);
 
     const compactTargetLine = hasTarget
-      ? `${item.targetProgress?.period === 'DAILY' ? 'Daily' : 'Monthly'}: ${
+      ? `${
+          item.targetProgress?.period === 'DAILY'
+            ? 'Daily'
+            : item.targetProgress?.period === 'WEEKLY'
+              ? 'Weekly'
+              : 'Monthly'
+        }: ${
           item.targetProgress?.completedPackets ?? 0
         }/${item.targetProgress?.targetPackets ?? item.salesTargetPackets} pkts (${
           item.targetProgress?.progressPercent ?? 0
@@ -1583,6 +1594,18 @@ export default function AdminIncentivesScreen() {
                   />
 
                   <Text style={styles.ledgerSectionTitle}>
+                    Target History ({detailsData.targetProgress?.period === 'DAILY'
+                      ? 'Last 14 Days'
+                      : detailsData.targetProgress?.period === 'WEEKLY'
+                        ? 'Last 8 Weeks'
+                        : 'Last 6 Months'})
+                  </Text>
+                  <TargetHistoryList
+                    history={detailsData.targetHistory}
+                    emptyMessage="No period target history yet."
+                  />
+
+                  <Text style={styles.ledgerSectionTitle}>
                     Confirmed Sales ({detailsData.summary?.confirmedPackets ?? 0} pkts)
                   </Text>
                   {detailsData.sales && detailsData.sales.length > 0 ? (
@@ -1705,14 +1728,34 @@ export default function AdminIncentivesScreen() {
                   <Text style={{ fontWeight: '700' }}>
                     {targetModalUser.sellerName || (targetModalUser as any).name}
                   </Text>{' '}
-                  ({targetModalUser.targetProgress?.completedPackets ?? 0} pkts completed this{' '}
-                  {targetPeriodInput === 'DAILY' ? 'day' : 'month'})
+                  (
+                  {targetPeriodInput === 'DAILY'
+                    ? (targetModalUser.targetProgress?.periodBreakdown?.daily.packets ??
+                        (targetModalUser.targetProgress?.period === 'DAILY'
+                          ? targetModalUser.targetProgress.completedPackets
+                          : 0))
+                    : targetPeriodInput === 'WEEKLY'
+                      ? (targetModalUser.targetProgress?.periodBreakdown?.weekly.packets ??
+                          (targetModalUser.targetProgress?.period === 'WEEKLY'
+                            ? targetModalUser.targetProgress.completedPackets
+                            : 0))
+                      : (targetModalUser.targetProgress?.periodBreakdown?.monthly.packets ??
+                          (targetModalUser.targetProgress?.period === 'MONTHLY'
+                            ? targetModalUser.targetProgress.completedPackets
+                            : 0))}{' '}
+                  pkts sold this{' '}
+                  {targetPeriodInput === 'DAILY'
+                    ? 'day'
+                    : targetPeriodInput === 'WEEKLY'
+                      ? 'week'
+                      : 'month'}
+                  )
                 </Text>
               ) : null}
 
               <Text style={styles.targetFieldLabel}>Target Period</Text>
               <View style={styles.targetPeriodRow}>
-                {(['MONTHLY', 'DAILY'] as const).map((periodOpt) => {
+                {(['DAILY', 'WEEKLY', 'MONTHLY'] as const).map((periodOpt) => {
                   const active = targetPeriodInput === periodOpt;
                   return (
                     <Pressable
@@ -1721,14 +1764,24 @@ export default function AdminIncentivesScreen() {
                       style={[styles.targetPeriodBtn, active && styles.targetPeriodBtnActive]}
                     >
                       <Ionicons
-                        name={periodOpt === 'MONTHLY' ? 'calendar-outline' : 'today-outline'}
+                        name={
+                          periodOpt === 'DAILY'
+                            ? 'today-outline'
+                            : periodOpt === 'WEEKLY'
+                              ? 'time-outline'
+                              : 'calendar-outline'
+                        }
                         size={15}
                         color={active ? BrandColors.pink.dark : Colors.light.textSecondary}
                       />
                       <Text
                         style={[styles.targetPeriodText, active && styles.targetPeriodTextActive]}
                       >
-                        {periodOpt === 'MONTHLY' ? 'Monthly Target' : 'Daily Target'}
+                        {periodOpt === 'DAILY'
+                          ? 'Daily'
+                          : periodOpt === 'WEEKLY'
+                            ? 'Weekly'
+                            : 'Monthly'}
                       </Text>
                     </Pressable>
                   );
@@ -1737,7 +1790,12 @@ export default function AdminIncentivesScreen() {
 
               <Text style={styles.targetFieldLabel}>Quick Presets (Packets)</Text>
               <View style={styles.targetPresetRow}>
-                {(targetPeriodInput === 'DAILY' ? [10, 20, 30, 50] : [100, 250, 500, 1000]).map(
+                {(targetPeriodInput === 'DAILY'
+                  ? [10, 20, 30, 50]
+                  : targetPeriodInput === 'WEEKLY'
+                    ? [50, 100, 150, 250]
+                    : [100, 250, 500, 1000]
+                ).map(
                   (preset) => {
                     const selected = targetPacketsInput.trim() === String(preset);
                     return (
@@ -1761,11 +1819,23 @@ export default function AdminIncentivesScreen() {
               </View>
 
               <Input
-                label={`Target Packets (${targetPeriodInput === 'DAILY' ? 'Per Day' : 'Per Month'}) *`}
+                label={`Target Packets (${
+                  targetPeriodInput === 'DAILY'
+                    ? 'Per Day — Resets Daily'
+                    : targetPeriodInput === 'WEEKLY'
+                      ? 'Per Week — Mon to Sun'
+                      : 'Per Month'
+                }) *`}
                 keyboardType="number-pad"
                 value={targetPacketsInput}
                 onChangeText={setTargetPacketsInput}
-                placeholder={targetPeriodInput === 'DAILY' ? 'e.g. 25' : 'e.g. 250'}
+                placeholder={
+                  targetPeriodInput === 'DAILY'
+                    ? 'e.g. 50'
+                    : targetPeriodInput === 'WEEKLY'
+                      ? 'e.g. 250'
+                      : 'e.g. 500'
+                }
               />
 
               <Input

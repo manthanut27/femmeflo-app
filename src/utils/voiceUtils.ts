@@ -102,7 +102,8 @@ export function selectPreferredAndroidSpeechService(
  */
 export function buildSpeechStartOptions(
   lang: SupportedSpeechLanguage,
-  androidRecognitionServicePackage?: string
+  androidRecognitionServicePackage?: string,
+  platformOs: string = Platform.OS
 ): Record<string, any> {
   const effectiveLang = lang === 'hi-Latn' ? 'hi-IN' : lang;
   const options: Record<string, any> = {
@@ -115,7 +116,7 @@ export function buildSpeechStartOptions(
     },
   };
 
-  if (Platform.OS === 'android') {
+  if (platformOs === 'android') {
     options.requiresOnDeviceRecognition = false;
     options.androidIntentOptions = {
       EXTRA_LANGUAGE_PREFERENCE: effectiveLang,

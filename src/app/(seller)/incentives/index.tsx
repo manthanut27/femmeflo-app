@@ -10,7 +10,8 @@ import {
 } from 'react-native';
 import { sellerApi } from '@/api/seller';
 import type { SellerIncentiveData } from '@/api/types';
-import { TargetProgressStrip } from '@/components/incentives/TargetProgressStrip';
+import { TargetHistoryList, TargetProgressStrip } from '@/components/incentives/TargetProgressStrip';
+import { useRealtimeSync } from '@/hooks/useRealtimeSync';
 import { Badge } from '@/components/ui/Badge';
 import { Card } from '@/components/ui/Card';
 import { EmptyState } from '@/components/ui/EmptyState';
@@ -42,6 +43,10 @@ export default function SellerIncentivesScreen() {
       setRefreshing(false);
     }
   }
+
+  useRealtimeSync(['SALE_STATUS_UPDATE', 'APPROVAL_UPDATE'], () => {
+    loadIncentives();
+  });
 
   const formatRupees = (paise: number) => {
     return `₹${((paise || 0) / 100).toLocaleString('en-IN', {
@@ -351,7 +356,20 @@ export default function SellerIncentivesScreen() {
                       showWhenUnset={false}
                     />
 
-                   
+                    {incentives?.targetHistory && incentives.targetHistory.length > 0 ? (
+                      <Card style={styles.historyCard}>
+                        <Text style={[styles.sectionHeading, { marginTop: 0, marginBottom: Spacing.sm }]}>
+                          Target History (
+                          {targetProgress?.period === 'DAILY'
+                            ? 'Daily Breakdown'
+                            : targetProgress?.period === 'WEEKLY'
+                              ? 'Weekly Breakdown'
+                              : 'Monthly Breakdown'}
+                          )
+                        </Text>
+                        <TargetHistoryList history={incentives.targetHistory} />
+                      </Card>
+                    ) : null}
                   </>
                 ) : (
                   <EmptyState

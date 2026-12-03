@@ -4,7 +4,40 @@
 
 export type AuthRole = 'SUPER_ADMIN' | 'MANAGER' | 'SELLER';
 
-export type TargetPeriodType = 'DAILY' | 'MONTHLY';
+export type TargetPeriodType = 'DAILY' | 'WEEKLY' | 'MONTHLY';
+
+export interface TargetPeriodBreakdownBucket {
+  periodKey: string;
+  periodLabel: string;
+  packets: number;
+  revenuePaise: number;
+}
+
+export interface TargetPeriodBreakdown {
+  daily: TargetPeriodBreakdownBucket;
+  weekly: TargetPeriodBreakdownBucket;
+  monthly: TargetPeriodBreakdownBucket;
+  lifetime: {
+    packets: number;
+    revenuePaise: number;
+  };
+}
+
+export interface TargetHistoryEntry {
+  period: TargetPeriodType;
+  periodKey: string;
+  periodLabel: string;
+  targetPackets: number | null;
+  completedPackets: number;
+  remainingPackets: number;
+  completedRevenuePaise: number;
+  progressPercent: number;
+  bonusPaise: number;
+  earnedBonusPaise: number;
+  isAchieved: boolean;
+  isCurrentPeriod: boolean;
+  status: 'ACHIEVED' | 'IN_PROGRESS' | 'MISSED' | 'NO_TARGET';
+}
 
 export interface TargetProgressSummary {
   hasTarget: boolean;
@@ -18,6 +51,7 @@ export interface TargetProgressSummary {
   bonusPaise: number;
   earnedBonusPaise: number;
   isAchieved: boolean;
+  periodBreakdown?: TargetPeriodBreakdown;
 }
 
 export interface PublicUser {
@@ -610,6 +644,7 @@ export interface SellerIncentiveData {
   salesTargetPeriod?: TargetPeriodType;
   targetBonusPaise?: number | null;
   targetProgress?: TargetProgressSummary | null;
+  targetHistory?: TargetHistoryEntry[];
   currentMonthEarnedPaise: number;
   totalPacketsSoldMonth: number;
   ratePerPacketPaise: number;
@@ -833,6 +868,7 @@ export interface IncentiveSummaryItem {
   salesTargetPeriod?: TargetPeriodType;
   targetBonusPaise?: number | null;
   targetProgress?: TargetProgressSummary | null;
+  targetHistory?: TargetHistoryEntry[];
   id: string;
   sellerId: string;
   sellerName?: string;
@@ -905,6 +941,7 @@ export interface ManagerIncentiveData {
   personal?: {
     summary: Record<string, any>;
     targetProgress?: TargetProgressSummary | null;
+    targetHistory?: TargetHistoryEntry[];
     salesTargetPackets?: number | null;
     salesTargetPeriod?: TargetPeriodType;
     targetBonusPaise?: number | null;
@@ -1072,6 +1109,7 @@ export interface ListSalesParams {
 
 export interface UserIncentiveDetails {
   targetProgress?: TargetProgressSummary | null;
+  targetHistory?: TargetHistoryEntry[];
   user: {
     id: string;
     name: string;

@@ -65,7 +65,8 @@ export default function ManagerSellersScreen() {
   const [editVillage, setEditVillage] = useState('');
   const [editAddress, setEditAddress] = useState('');
   const [editPincode, setEditPincode] = useState('');
-  const [editDailyTarget, setEditDailyTarget] = useState('30');
+  const [editDailyTarget, setEditDailyTarget] = useState('');
+  const [editTargetPeriod, setEditTargetPeriod] = useState<'DAILY' | 'WEEKLY' | 'MONTHLY'>('DAILY');
   const [editActive, setEditActive] = useState(true);
   const [isUpdatingSeller, setIsUpdatingSeller] = useState(false);
   const [sellerFormErrors, setSellerFormErrors] = useState<Record<string, string>>({});
@@ -141,7 +142,15 @@ export default function ManagerSellersScreen() {
     setEditVillage(item.village || '');
     setEditAddress(item.address || '');
     setEditPincode(item.pincode || '');
-    setEditDailyTarget(String((item as any).dailyTarget || 30));
+    const existingTarget = item.salesTargetPackets ?? (item as any).dailyTarget;
+    setEditDailyTarget(existingTarget != null && existingTarget > 0 ? String(existingTarget) : '');
+    setEditTargetPeriod(
+      item.salesTargetPeriod === 'WEEKLY'
+        ? 'WEEKLY'
+        : item.salesTargetPeriod === 'MONTHLY'
+          ? 'MONTHLY'
+          : 'DAILY'
+    );
     setEditActive(item.active !== false);
     setSellerFormErrors({});
   }
@@ -165,9 +174,15 @@ export default function ManagerSellersScreen() {
       errors.phone = 'Valid 10-digit mobile phone number is required';
     }
 
-    const targetNum = parseInt(editDailyTarget, 10);
-    if (isNaN(targetNum) || targetNum <= 0) {
-      errors.dailyTarget = 'Daily target must be a positive integer';
+    const trimmedTarget = editDailyTarget.trim();
+    let resolvedTargetPackets: number | null = null;
+    if (trimmedTarget.length > 0) {
+      const parsed = parseInt(trimmedTarget, 10);
+      if (isNaN(parsed) || parsed <= 0) {
+        errors.dailyTarget = 'Target packets must be a positive integer';
+      } else {
+        resolvedTargetPackets = parsed;
+      }
     }
 
     if (editPincode.trim() && !/^\d{6}$/.test(editPincode.trim())) {
@@ -194,7 +209,8 @@ export default function ManagerSellersScreen() {
         village: editVillage.trim() || undefined,
         address: editAddress.trim() || undefined,
         pincode: editPincode.trim() || undefined,
-        dailyTarget: targetNum,
+        salesTargetPackets: resolvedTargetPackets,
+        salesTargetPeriod: editTargetPeriod,
         active: editActive,
       });
 
@@ -455,14 +471,35 @@ export default function ManagerSellersScreen() {
                   />
                 </View>
                 <View style={{ flex: 1, marginLeft: Spacing.sm }}>
+                  <View style={{ flexDirection: 'row', gap: 4, marginBottom: 4 }}>
+                    {(['DAILY', 'WEEKLY', 'MONTHLY'] as const).map((p) => {
+                      const active = editTargetPeriod === p;
+                      return (
+                        <Pressable
+                          key={p}
+                          onPress={() => setEditTargetPeriod(p)}
+                          style={{
+                            paddingHorizontal: 7,
+                            paddingVertical: 3,
+                            borderRadius: 999,
+                            backgroundColor: active ? BrandColors.green.primary : Colors.light.surfaceSecondary,
+                          }}
+                        >
+                          <Text style={{ fontSize: 10, fontWeight: '700', color: active ? '#FFFFFF' : Colors.light.textSecondary }}>
+                            {p === 'DAILY' ? 'Daily' : p === 'WEEKLY' ? 'Weekly' : 'Monthly'}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
                   <Input
-                    label="Daily Target (pkts) *"
+                    label={`Target (pkts / ${editTargetPeriod === 'DAILY' ? 'day' : editTargetPeriod === 'WEEKLY' ? 'wk' : 'mo'})`}
                     value={editDailyTarget}
                     onChangeText={(val) => {
                       setEditDailyTarget(val);
                       if (sellerFormErrors.dailyTarget) setSellerFormErrors((p) => ({ ...p, dailyTarget: '' }));
                     }}
-                    placeholder="e.g. 30"
+                    placeholder="e.g. 50"
                     keyboardType="number-pad"
                     error={sellerFormErrors.dailyTarget}
                   />

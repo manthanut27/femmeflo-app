@@ -2,6 +2,7 @@ import { adminApi } from '@/api/admin';
 import { categoriesApi } from '@/api/categories';
 import { validateCustomerEmail } from '@/api/domainRules';
 import { sellerApi } from '@/api/seller';
+import { translateHindiOrHinglishToEnglish } from '@/api/translate';
 import type { CategoryItem, CustomerItem, PublicUser } from '@/api/types';
 import { SaveConfirmationCard } from '@/components/customers/SaveConfirmationCard';
 import { Button } from '@/components/ui/Button';
@@ -159,8 +160,15 @@ export default function AdminAddCustomerScreen() {
   const [voiceTranscript, setVoiceTranscript] = useState('');
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [voiceLang, setVoiceLang] = useState<SupportedSpeechLanguage>('hi-IN');
+  const [isTranslatingVoice, setIsTranslatingVoice] = useState(false);
   const recognizerRef = useRef<SpeechRecognizer | null>(null);
   const pulseAnim = useRef(new Animated.Value(1)).current;
+
+  useEffect(() => {
+    return () => {
+      recognizerRef.current?.abort();
+    };
+  }, []);
 
   // Live IST Clock interval
   useEffect(() => {
@@ -402,8 +410,13 @@ export default function AdminAddCustomerScreen() {
     setIsVoiceListening(false);
   }
 
-  function applyVoiceText() {
-    stopVoiceListening();
+  function abortVoiceListening() {
+    recognizerRef.current?.abort();
+    setIsVoiceListening(false);
+  }
+
+  async function applyVoiceText() {
+    abortVoiceListening();
     if (!activeVoiceField) {
       setVoiceModalVisible(false);
       return;
@@ -411,6 +424,23 @@ export default function AdminAddCustomerScreen() {
 
     const { key } = activeVoiceField;
     let text = voiceTranscript.trim();
+
+    if (key !== 'phone' && text && (voiceLang === 'hi-IN' || /[\u0900-\u097F]/.test(text))) {
+      setIsTranslatingVoice(true);
+      try {
+        const res = await translateHindiOrHinglishToEnglish(text, {
+          sourceLang: 'hi-IN',
+          targetLang: 'en',
+        });
+        if (res.translatedText?.trim()) {
+          text = res.translatedText.trim();
+        }
+      } catch {
+        // Keep original spoken transcript on fallback failure
+      } finally {
+        setIsTranslatingVoice(false);
+      }
+    }
 
     if (key === 'phone') {
       const digitWords: Record<string, string> = {
@@ -1228,7 +1258,7 @@ export default function AdminAddCustomerScreen() {
               </View>
               <Pressable
                 onPress={() => {
-                  stopVoiceListening();
+                  abortVoiceListening();
                   setVoiceModalVisible(false);
                 }}
                 hitSlop={HitSlop.md}
@@ -1244,7 +1274,7 @@ export default function AdminAddCustomerScreen() {
                 onPress={() => {
                   setVoiceLang('hi-IN');
                   if (isVoiceListening) {
-                    stopVoiceListening();
+                    abortVoiceListening();
                     startVoiceListening('hi-IN');
                   }
                 }}
@@ -1258,7 +1288,7 @@ export default function AdminAddCustomerScreen() {
                 onPress={() => {
                   setVoiceLang('en-IN');
                   if (isVoiceListening) {
-                    stopVoiceListening();
+                    abortVoiceListening();
                     startVoiceListening('en-IN');
                   }
                 }}
@@ -1317,16 +1347,17 @@ export default function AdminAddCustomerScreen() {
                 variant="ghost"
                 size="md"
                 onPress={() => {
-                  stopVoiceListening();
+                  abortVoiceListening();
                   setVoiceModalVisible(false);
                 }}
                 style={{ flex: 1, marginRight: Spacing.sm }}
               />
               <Button
-                title="Apply Spoken Text"
+                title={isTranslatingVoice ? 'Translating...' : 'Apply Spoken Text'}
                 variant="primary"
                 size="md"
-                disabled={!voiceTranscript.trim()}
+                loading={isTranslatingVoice}
+                disabled={!voiceTranscript.trim() || isTranslatingVoice}
                 onPress={applyVoiceText}
                 style={{ flex: 2 }}
               />

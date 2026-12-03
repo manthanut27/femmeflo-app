@@ -16,8 +16,10 @@ import type {
   PublicUser,
   SaleItem,
   Shift,
+  TargetPeriodType,
   UpdateCustomerPayload,
   UpdateSalePayload,
+  UserIncentiveDetails,
 } from './types';
 
 export interface ManagerSellerItem extends PublicUser {
@@ -137,7 +139,12 @@ export const managerApi = {
 
   async updateSeller(
     sellerId: string,
-    payload: Partial<PublicUser> & { dailyTarget?: number }
+    payload: Partial<PublicUser> & {
+      dailyTarget?: number;
+      salesTargetPackets?: number | null;
+      salesTargetPeriod?: TargetPeriodType;
+      targetBonusPaise?: number | null;
+    }
   ): Promise<{ seller: ManagerSellerItem }> {
     const raw = await apiRequest<{ seller?: ManagerSellerItem; user?: ManagerSellerItem }>(
       `manager/sellers/${sellerId}`,
@@ -457,6 +464,30 @@ export const managerApi = {
   async getIncentives(): Promise<ManagerIncentiveData> {
     return apiRequest<ManagerIncentiveData>('manager/incentives', {
       method: 'GET',
+    });
+  },
+
+  async getSellerIncentiveDetails(sellerId: string): Promise<UserIncentiveDetails> {
+    return apiRequest<UserIncentiveDetails>(`manager/incentives/sellers/${sellerId}`, {
+      method: 'GET',
+    });
+  },
+
+  async updateSellerTarget(
+    sellerId: string,
+    payload: {
+      salesTargetPackets: number | null;
+      salesTargetPeriod: TargetPeriodType;
+      targetBonusPaise?: number | null;
+    }
+  ): Promise<{
+    user: PublicUser;
+    targetProgress: import('./types').TargetProgressSummary;
+    targetHistory?: import('./types').TargetHistoryEntry[];
+  }> {
+    return apiRequest(`manager/incentives/sellers/${sellerId}/target`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
     });
   },
 

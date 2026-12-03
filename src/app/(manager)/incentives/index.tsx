@@ -2,20 +2,29 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
+  TouchableOpacity,
   View,
 } from 'react-native';
 import { managerApi } from '@/api/manager';
+import type { TargetHistoryEntry, TargetPeriodType } from '@/api/types';
 import { Badge } from '@/components/ui/Badge';
+import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Header } from '@/components/ui/Header';
-import { TargetProgressStrip } from '@/components/incentives/TargetProgressStrip';
+import { Input } from '@/components/ui/Input';
+import { TargetHistoryList, TargetProgressStrip } from '@/components/incentives/TargetProgressStrip';
+import { useRealtimeSync } from '@/hooks/useRealtimeSync';
 import { CardSkeleton } from '@/components/ui/LoadingSkeleton';
 import { StatCard } from '@/components/ui/StatCard';
 import {
@@ -33,6 +42,10 @@ import { formatCurrencyINR, formatDateIST } from '@/utils/dateUtils';
 
 interface TeamIncentiveMember {
   targetProgress?: import('@/api/types').TargetProgressSummary | null;
+  targetHistory?: TargetHistoryEntry[];
+  salesTargetPackets?: number | null;
+  salesTargetPeriod?: TargetPeriodType;
+  targetBonusPaise?: number | null;
   ratePerPacketPaise?: number;
   seller: {
     id: string;
@@ -60,6 +73,18 @@ export default function ManagerIncentivesScreen() {
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+
+  // Team seller Target Modal state
+  const [targetModalMember, setTargetModalMember] = useState<TeamIncentiveMember | null>(null);
+  const [targetPeriodInput, setTargetPeriodInput] = useState<TargetPeriodType>('DAILY');
+  const [targetPacketsInput, setTargetPacketsInput] = useState('');
+  const [targetBonusInput, setTargetBonusInput] = useState('');
+  const [savingTarget, setSavingTarget] = useState(false);
+
+  // Team seller History Modal state
+  const [historyModalMember, setHistoryModalMember] = useState<TeamIncentiveMember | null>(null);
+  const [historyDetails, setHistoryDetails] = useState<any>(null);
+  const [loadingHistory, setLoadingHistory] = useState(false);
 
   const loadIncentives = useCallback(async () => {
     try {
@@ -91,10 +116,87 @@ export default function ManagerIncentivesScreen() {
     loadIncentives();
   }, [loadIncentives]);
 
+  useRealtimeSync(['SALE_STATUS_UPDATE', 'APPROVAL_UPDATE'], () => {
+    loadIncentives();
+  });
+
   const onRefresh = useCallback(() => {
     setRefreshing(true);
     loadIncentives();
   }, [loadIncentives]);
+
+  const openTargetModal = (member: TeamIncentiveMember) => {
+    setTargetModalMember(member);
+    const period: TargetPeriodType =
+      member.targetProgress?.period || member.salesTargetPeriod || 'DAILY';
+    const pkts = member.targetProgress?.targetPackets ?? member.salesTargetPackets;
+    const bonusPaise = member.targetProgress?.bonusPaise ?? member.targetBonusPaise ?? 0;
+    setTargetPeriodInput(period);
+    setTargetPacketsInput(pkts != null && pkts > 0 ? String(pkts) : '');
+    setTargetBonusInput(bonusPaise > 0 ? String(Number((bonusPaise / 100).toFixed(2))) : '');
+  };
+
+  const handleSaveTarget = async (clearTarget = false) => {
+    if (!targetModalMember) return;
+    let packets: number | null = null;
+    let bonusPaise: number | null = null;
+
+    if (!clearTarget) {
+      const parsed = parseInt(targetPacketsInput.trim(), 10);
+      if (!Number.isFinite(parsed) || parsed <= 0) {
+        Alert.alert('Invalid Target', 'Please enter a positive number of target packets.');
+        return;
+      }
+      packets = parsed;
+      if (targetBonusInput.trim().length > 0) {
+        const parsedBonus = parseFloat(targetBonusInput.trim());
+        if (!Number.isFinite(parsedBonus) || parsedBonus < 0) {
+          Alert.alert('Invalid Bonus', 'Bonus amount must be 0 or greater.');
+          return;
+        }
+        bonusPaise = parsedBonus > 0 ? Math.round(parsedBonus * 100) : null;
+      }
+    }
+
+    setSavingTarget(true);
+    try {
+      const sellerId = targetModalMember.sellerId || targetModalMember.seller.id;
+      await managerApi.updateSellerTarget(sellerId, {
+        salesTargetPackets: packets,
+        salesTargetPeriod: targetPeriodInput,
+        targetBonusPaise: bonusPaise,
+      });
+      setTargetModalMember(null);
+      await loadIncentives();
+    } catch (err: any) {
+      Alert.alert('Error', err?.message || 'Could not update seller target.');
+    } finally {
+      setSavingTarget(false);
+    }
+  };
+
+  const openHistoryModal = async (member: TeamIncentiveMember) => {
+    setHistoryModalMember(member);
+    setHistoryDetails({
+      targetProgress: member.targetProgress,
+      targetHistory: member.targetHistory || [],
+      ratePerPacketPaise: member.ratePerPacketPaise,
+    });
+    setLoadingHistory(true);
+    try {
+      const sellerId = member.sellerId || member.seller.id;
+      const details = await managerApi.getSellerIncentiveDetails(sellerId);
+      setHistoryDetails({
+        targetProgress: details.targetProgress,
+        targetHistory: details.targetHistory || [],
+        ratePerPacketPaise: details.user?.effectiveRatePaise ?? member.ratePerPacketPaise,
+      });
+    } catch {
+      // Fallback to inline team data already loaded
+    } finally {
+      setLoadingHistory(false);
+    }
+  };
 
   const team = data?.team;
   const personal = data?.personal;
@@ -127,6 +229,12 @@ export default function ManagerIncentivesScreen() {
         totalPaidPaise,
         outstandingPaise,
         status: (m.status || 'PENDING') as 'PAID' | 'PARTIALLY_PAID' | 'PENDING' | 'UNPAID',
+        targetProgress: m.targetProgress ?? null,
+        targetHistory: Array.isArray(m.targetHistory) ? m.targetHistory : [],
+        salesTargetPackets: m.salesTargetPackets ?? m.targetProgress?.targetPackets ?? null,
+        salesTargetPeriod: m.salesTargetPeriod ?? m.targetProgress?.period ?? 'MONTHLY',
+        targetBonusPaise: m.targetBonusPaise ?? m.targetProgress?.bonusPaise ?? null,
+        ratePerPacketPaise: m.ratePerPacketPaise,
       };
     });
   }, [team]);
@@ -440,7 +548,9 @@ export default function ManagerIncentivesScreen() {
                           targetProgress={member.targetProgress}
                           ratePerPacketPaise={member.ratePerPacketPaise}
                           mode="compact"
-                          showWhenUnset={false}
+                          showWhenUnset
+                          onAssignPress={() => openTargetModal(member)}
+                          assignButtonLabel="Set Target"
                         />
 
                         {/* Breakdown Box */}
@@ -465,6 +575,32 @@ export default function ManagerIncentivesScreen() {
                               {formatCurrencyINR(member.outstandingPaise || 0)}
                             </Text>
                           </View>
+                        </View>
+
+                        <View style={styles.memberActionsRow}>
+                          <TouchableOpacity
+                            style={styles.memberActionBtn}
+                            onPress={() => openTargetModal(member)}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Set target for ${sellerObj.name}`}
+                          >
+                            <Ionicons name="flag-outline" size={14} color={BrandColors.green.dark} />
+                            <Text style={styles.memberActionBtnText}>
+                              {member.targetProgress?.hasTarget ? 'Edit Target' : 'Set Target'}
+                            </Text>
+                          </TouchableOpacity>
+
+                          <TouchableOpacity
+                            style={styles.memberActionBtn}
+                            onPress={() => openHistoryModal(member)}
+                            accessibilityRole="button"
+                            accessibilityLabel={`View target history for ${sellerObj.name}`}
+                          >
+                            <Ionicons name="time-outline" size={14} color={Colors.light.textPrimary} />
+                            <Text style={[styles.memberActionBtnText, { color: Colors.light.textPrimary }]}>
+                              Target History
+                            </Text>
+                          </TouchableOpacity>
                         </View>
                       </Card>
                     );
@@ -540,13 +676,19 @@ export default function ManagerIncentivesScreen() {
               </Card>
 
               {personal?.targetProgress?.hasTarget ? (
-                <View style={{ marginTop: Spacing.md }}>
+                <View style={{ marginTop: Spacing.md, gap: Spacing.sm }}>
                   <TargetProgressStrip
                     targetProgress={personal?.targetProgress}
                     ratePerPacketPaise={personalRatePaise}
                     mode="detailed"
                     showWhenUnset={false}
                   />
+                  {Array.isArray(personal?.targetHistory) && personal.targetHistory.length > 0 ? (
+                    <Card style={styles.personalDetailCard}>
+                      <Text style={styles.personalTitle}>My Target History</Text>
+                      <TargetHistoryList history={personal.targetHistory} />
+                    </Card>
+                  ) : null}
                 </View>
               ) : null}
 
@@ -626,6 +768,192 @@ export default function ManagerIncentivesScreen() {
           )}
         </View>
       </ScrollView>
+
+      {/* Manager Set Seller Target Modal */}
+      <Modal
+        visible={targetModalMember !== null}
+        transparent
+        animationType="slide"
+        statusBarTranslucent
+        onRequestClose={() => setTargetModalMember(null)}
+      >
+        <KeyboardAvoidingView
+          style={styles.modalOverlay}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        >
+          <Pressable style={styles.modalBackdrop} onPress={() => setTargetModalMember(null)} />
+          <View style={styles.modalSheet}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Assign Seller Sales Target</Text>
+              <Pressable onPress={() => setTargetModalMember(null)} hitSlop={HitSlop.md}>
+                <Ionicons name="close" size={22} color={Colors.light.textPrimary} />
+              </Pressable>
+            </View>
+            <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.modalBody}>
+              {targetModalMember ? (
+                <Text style={styles.modalSub}>
+                  Seller: <Text style={{ fontWeight: '700' }}>{targetModalMember.seller.name}</Text>{' '}
+                  (
+                  {targetPeriodInput === 'DAILY'
+                    ? targetModalMember.targetProgress?.periodBreakdown?.daily.packets ?? 0
+                    : targetPeriodInput === 'WEEKLY'
+                      ? targetModalMember.targetProgress?.periodBreakdown?.weekly.packets ?? 0
+                      : targetModalMember.targetProgress?.periodBreakdown?.monthly.packets ?? 0}{' '}
+                  pkts sold this{' '}
+                  {targetPeriodInput === 'DAILY'
+                    ? 'day'
+                    : targetPeriodInput === 'WEEKLY'
+                      ? 'week'
+                      : 'month'}
+                  )
+                </Text>
+              ) : null}
+
+              <Text style={styles.modalFieldLabel}>Target Period</Text>
+              <View style={styles.modalPeriodRow}>
+                {(['DAILY', 'WEEKLY', 'MONTHLY'] as const).map((periodOpt) => {
+                  const active = targetPeriodInput === periodOpt;
+                  return (
+                    <Pressable
+                      key={periodOpt}
+                      onPress={() => setTargetPeriodInput(periodOpt)}
+                      style={[styles.modalPeriodBtn, active && styles.modalPeriodBtnActive]}
+                    >
+                      <Text
+                        style={[
+                          styles.modalPeriodText,
+                          active && styles.modalPeriodTextActive,
+                        ]}
+                      >
+                        {periodOpt === 'DAILY'
+                          ? 'Daily'
+                          : periodOpt === 'WEEKLY'
+                            ? 'Weekly'
+                            : 'Monthly'}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              <Input
+                label={`Target Packets (${
+                  targetPeriodInput === 'DAILY'
+                    ? 'Per Day — Resets Daily'
+                    : targetPeriodInput === 'WEEKLY'
+                      ? 'Per Week — Mon to Sun'
+                      : 'Per Month'
+                }) *`}
+                keyboardType="number-pad"
+                value={targetPacketsInput}
+                onChangeText={setTargetPacketsInput}
+                placeholder={
+                  targetPeriodInput === 'DAILY'
+                    ? 'e.g. 50'
+                    : targetPeriodInput === 'WEEKLY'
+                      ? 'e.g. 250'
+                      : 'e.g. 500'
+                }
+              />
+
+              <Input
+                label="Completion Bonus (₹ Optional)"
+                keyboardType="decimal-pad"
+                value={targetBonusInput}
+                onChangeText={setTargetBonusInput}
+                placeholder="e.g. 500 (unlocked at 100%)"
+              />
+
+              <Button
+                title={savingTarget ? 'Saving...' : 'Save Sales Target'}
+                variant="primary"
+                loading={savingTarget}
+                disabled={savingTarget}
+                onPress={() => handleSaveTarget(false)}
+                style={{ marginTop: Spacing.sm }}
+              />
+
+              {targetModalMember?.targetProgress?.hasTarget ? (
+                <Pressable
+                  onPress={() => handleSaveTarget(true)}
+                  disabled={savingTarget}
+                  style={styles.removeTargetBtn}
+                >
+                  <Ionicons name="trash-outline" size={15} color={Colors.light.danger} />
+                  <Text style={styles.removeTargetText}>Remove Target</Text>
+                </Pressable>
+              ) : null}
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* Manager Seller Target History Modal */}
+      <Modal
+        visible={historyModalMember !== null}
+        transparent
+        animationType="slide"
+        statusBarTranslucent
+        onRequestClose={() => setHistoryModalMember(null)}
+      >
+        <View style={styles.modalOverlay}>
+          <Pressable style={styles.modalBackdrop} onPress={() => setHistoryModalMember(null)} />
+          <View style={[styles.modalSheet, { maxHeight: '88%' }]}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>
+                {historyModalMember?.seller.name || 'Seller'} • Target Tracking
+              </Text>
+              <Pressable onPress={() => setHistoryModalMember(null)} hitSlop={HitSlop.md}>
+                <Ionicons name="close" size={22} color={Colors.light.textPrimary} />
+              </Pressable>
+            </View>
+            <ScrollView contentContainerStyle={[styles.modalBody, { gap: Spacing.md }]}>
+              {loadingHistory ? (
+                <ActivityIndicator size="small" color={BrandColors.green.primary} />
+              ) : null}
+
+              <TargetProgressStrip
+                targetProgress={historyDetails?.targetProgress ?? historyModalMember?.targetProgress}
+                ratePerPacketPaise={
+                  historyDetails?.ratePerPacketPaise ?? historyModalMember?.ratePerPacketPaise
+                }
+                mode="detailed"
+                showWhenUnset
+                onAssignPress={
+                  historyModalMember
+                    ? () => {
+                        const m = historyModalMember;
+                        setHistoryModalMember(null);
+                        openTargetModal(m);
+                      }
+                    : undefined
+                }
+                assignButtonLabel={
+                  (historyDetails?.targetProgress ?? historyModalMember?.targetProgress)?.hasTarget
+                    ? 'Edit Target'
+                    : 'Set Target'
+                }
+              />
+
+              <Text style={styles.modalFieldLabel}>
+                Target History (
+                {(historyDetails?.targetProgress ?? historyModalMember?.targetProgress)?.period ===
+                'DAILY'
+                  ? 'Last 14 Days'
+                  : (historyDetails?.targetProgress ?? historyModalMember?.targetProgress)?.period ===
+                      'WEEKLY'
+                    ? 'Last 8 Weeks'
+                    : 'Last 6 Months'}
+                )
+              </Text>
+              <TargetHistoryList
+                history={historyDetails?.targetHistory ?? historyModalMember?.targetHistory}
+                emptyMessage="No period target history recorded yet."
+              />
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -844,5 +1172,109 @@ const styles = StyleSheet.create({
     ...Typography.bodySmall,
     fontWeight: '700',
     color: '#FFFFFF',
+  },
+  memberActionsRow: {
+    flexDirection: 'row',
+    gap: Spacing.sm,
+    marginTop: Spacing.sm,
+  },
+  memberActionBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingVertical: 8,
+    borderRadius: Radius.md,
+    borderWidth: 1,
+    borderColor: Colors.light.border,
+    backgroundColor: Colors.light.surface,
+  },
+  memberActionBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: BrandColors.green.dark,
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.45)',
+    justifyContent: 'flex-end',
+  },
+  modalBackdrop: {
+    flex: 1,
+  },
+  modalSheet: {
+    backgroundColor: Colors.light.surface,
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    paddingBottom: Spacing.xl,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: Spacing.lg,
+    paddingVertical: Spacing.md,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.light.border,
+  },
+  modalTitle: {
+    ...Typography.subtitle,
+    fontWeight: '800',
+    color: Colors.light.textPrimary,
+  },
+  modalBody: {
+    padding: Spacing.lg,
+    gap: Spacing.sm,
+  },
+  modalSub: {
+    ...Typography.caption,
+    color: Colors.light.textSecondary,
+    marginBottom: Spacing.xs,
+  },
+  modalFieldLabel: {
+    ...Typography.caption,
+    fontWeight: '700',
+    color: Colors.light.textPrimary,
+  },
+  modalPeriodRow: {
+    flexDirection: 'row',
+    gap: Spacing.xs,
+    marginBottom: Spacing.xs,
+  },
+  modalPeriodBtn: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 9,
+    borderRadius: Radius.md,
+    borderWidth: 1,
+    borderColor: Colors.light.border,
+    backgroundColor: Colors.light.surfaceSecondary,
+  },
+  modalPeriodBtnActive: {
+    backgroundColor: '#F0FDF4',
+    borderColor: BrandColors.green.primary,
+  },
+  modalPeriodText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: Colors.light.textSecondary,
+  },
+  modalPeriodTextActive: {
+    color: BrandColors.green.dark,
+  },
+  removeTargetBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 10,
+    marginTop: Spacing.xs,
+  },
+  removeTargetText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: Colors.light.danger,
   },
 });

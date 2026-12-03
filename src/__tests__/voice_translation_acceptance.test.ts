@@ -5,7 +5,14 @@ import {
   getTranslationEndpointUrl,
   type TranslateFeedbackResponse,
 } from '../api/translate.ts';
-import { mapSpeechError, type SpeechRecognitionResult } from '../utils/voiceUtils.ts';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import {
+  mapSpeechError,
+  selectPreferredAndroidSpeechService,
+  buildSpeechStartOptions,
+  type SpeechRecognitionResult,
+} from '../utils/voiceUtils.ts';
 import type { CheckOutPayload, CreateSalePayload, UpdateSalePayload } from '../api/types.ts';
 
 describe('FemmeFlo Voice Feedback & Hindi/Hinglish Translation Acceptance Suite', () => {
@@ -192,6 +199,58 @@ describe('FemmeFlo Voice Feedback & Hindi/Hinglish Translation Acceptance Suite'
       customerFeedback: `${feedback} (Updated after visit)`,
     };
     assert.equal(updatePayload.customerFeedback, `${feedback} (Updated after visit)`);
+  });
+
+  // Test 12: Android Hindi speech recognizer service selection & intent extras
+  it('Scenario 12: Selects Google speech service and passes Hindi locale preferences on Android', () => {
+    assert.equal(
+      selectPreferredAndroidSpeechService(
+        ['com.samsung.android.bixby.agent', 'com.google.android.tts'],
+        'com.samsung.android.bixby.agent'
+      ),
+      'com.google.android.tts'
+    );
+    assert.equal(
+      selectPreferredAndroidSpeechService(
+        ['com.google.android.as', 'com.google.android.googlequicksearchbox'],
+        'com.google.android.as'
+      ),
+      'com.google.android.googlequicksearchbox'
+    );
+    assert.equal(
+      selectPreferredAndroidSpeechService(['com.vendor.voice'], 'com.vendor.voice'),
+      undefined
+    );
+
+    const opts = buildSpeechStartOptions('hi-Latn', 'com.google.android.tts', 'android');
+    assert.equal(opts.lang, 'hi-IN');
+    assert.equal(opts.requiresOnDeviceRecognition, false);
+    assert.equal(opts.androidRecognitionServicePackage, 'com.google.android.tts');
+    assert.equal(opts.androidIntentOptions?.EXTRA_LANGUAGE_PREFERENCE, 'hi-IN');
+
+    const langErr = mapSpeechError({ error: 'language-not-supported' });
+    assert.match(langErr, /Hindi voice model is not available/i);
+  });
+
+  // Test 13: Stop waits for native end event and VoiceFeedbackTranslator processes transcript onEnd
+  it('Scenario 13: SpeechRecognizer.stop waits for final native results and VoiceFeedbackTranslator processes onEnd', () => {
+    const voiceUtilsSrc = readFileSync(resolve(process.cwd(), 'src/utils/voiceUtils.ts'), 'utf8');
+    const stopBlockMatch = voiceUtilsSrc.match(/stop\(\): void \{[\s\S]*?\n  \}/);
+    assert.ok(stopBlockMatch, 'stop() method must exist');
+    assert.ok(
+      !stopBlockMatch[0].includes('this.isListening = false;\n    this.cleanupListeners();'),
+      'stop() must not wipe native listeners before Android emits onResults/end'
+    );
+    assert.ok(voiceUtilsSrc.includes("'nomatch'"), 'SpeechRecognizer must listen to nomatch events');
+
+    const translatorSrc = readFileSync(
+      resolve(process.cwd(), 'src/components/common/VoiceFeedbackTranslator.tsx'),
+      'utf8'
+    );
+    assert.ok(
+      translatorSrc.includes('latestTranscriptRef') && translatorSrc.includes('hasProcessedTranscriptRef'),
+      'VoiceFeedbackTranslator must safely process pending transcript in onEnd'
+    );
   });
 });
 

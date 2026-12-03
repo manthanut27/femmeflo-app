@@ -26,6 +26,7 @@ import type {
   SalesReportData,
   SalesReportQuery,
   Shift,
+  TargetPeriodType,
   UpdateCustomerPayload,
   UpdateProductPayload,
   UpdateUserRatePayload,
@@ -564,7 +565,7 @@ export const adminApi = {
     permissions?: string[];
     isSeller?: boolean;
     salesTargetPackets?: number | null;
-    salesTargetPeriod?: 'DAILY' | 'MONTHLY';
+    salesTargetPeriod?: TargetPeriodType;
     targetBonusPaise?: number | null;
     facePhoto?: string | null;
   }): Promise<{ manager: PublicUser }> {
@@ -615,7 +616,7 @@ export const adminApi = {
       isSeller?: boolean;
       active?: boolean;
       salesTargetPackets?: number | null;
-      salesTargetPeriod?: 'DAILY' | 'MONTHLY';
+      salesTargetPeriod?: TargetPeriodType;
       targetBonusPaise?: number | null;
       facePhoto?: string | null;
       removeFacePhoto?: boolean;
@@ -676,7 +677,7 @@ export const adminApi = {
     village?: string;
     dailyTarget?: number;
     salesTargetPackets?: number | null;
-    salesTargetPeriod?: 'DAILY' | 'MONTHLY';
+    salesTargetPeriod?: TargetPeriodType;
     targetBonusPaise?: number | null;
     shiftTiming?: string;
     designation?: string;
@@ -727,7 +728,7 @@ export const adminApi = {
     payload: Partial<PublicUser> & {
       dailyTarget?: number;
       salesTargetPackets?: number | null;
-      salesTargetPeriod?: 'DAILY' | 'MONTHLY';
+      salesTargetPeriod?: TargetPeriodType;
       targetBonusPaise?: number | null;
       facePhoto?: string | null;
       removeFacePhoto?: boolean;
@@ -931,7 +932,7 @@ export const adminApi = {
     userId: string,
     payload: {
       salesTargetPackets: number | null;
-      salesTargetPeriod: 'DAILY' | 'MONTHLY';
+      salesTargetPeriod: TargetPeriodType;
       targetBonusPaise?: number | null;
     }
   ): Promise<{
@@ -943,7 +944,7 @@ export const adminApi = {
         name: string;
         role: string;
         salesTargetPackets: number | null;
-        salesTargetPeriod: 'DAILY' | 'MONTHLY';
+        salesTargetPeriod: TargetPeriodType;
         targetBonusPaise: number | null;
       };
       targetProgress: import('./types').TargetProgressSummary;
@@ -958,7 +959,7 @@ export const adminApi = {
   async bulkUpdateUserTargets(payload: {
     userIds: string[];
     salesTargetPackets: number | null;
-    salesTargetPeriod: 'DAILY' | 'MONTHLY';
+    salesTargetPeriod: TargetPeriodType;
     targetBonusPaise?: number | null;
   }): Promise<{ updatedCount: number }> {
     try {

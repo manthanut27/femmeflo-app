@@ -312,7 +312,13 @@ export function VoiceFeedbackTranslator({
         <View style={styles.langSelector}>
           <Pressable
             style={[styles.langBtn, spokenLanguage === 'hi-IN' && styles.langBtnActive]}
-            onPress={() => setSpokenLanguage('hi-IN')}
+            onPress={() => {
+              setSpokenLanguage('hi-IN');
+              if (isListening) {
+                recognizerRef.current?.abort();
+                setIsListening(false);
+              }
+            }}
             hitSlop={HitSlop.sm}
             accessibilityRole="button"
             accessibilityLabel="Speak in Hindi or Hinglish"
@@ -323,7 +329,13 @@ export function VoiceFeedbackTranslator({
           </Pressable>
           <Pressable
             style={[styles.langBtn, spokenLanguage === 'en-IN' && styles.langBtnActive]}
-            onPress={() => setSpokenLanguage('en-IN')}
+            onPress={() => {
+              setSpokenLanguage('en-IN');
+              if (isListening) {
+                recognizerRef.current?.abort();
+                setIsListening(false);
+              }
+            }}
             hitSlop={HitSlop.sm}
             accessibilityRole="button"
             accessibilityLabel="Speak in Indian English"

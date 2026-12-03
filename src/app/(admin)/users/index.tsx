@@ -138,7 +138,7 @@ export default function AdminUsersScreen() {
   const [userAddress, setUserAddress] = useState('');
   const [userDailyTarget, setUserDailyTarget] = useState('30');
   const [userSalesTargetPackets, setUserSalesTargetPackets] = useState('');
-  const [userSalesTargetPeriod, setUserSalesTargetPeriod] = useState<'DAILY' | 'MONTHLY'>('MONTHLY');
+  const [userSalesTargetPeriod, setUserSalesTargetPeriod] = useState<'DAILY' | 'WEEKLY' | 'MONTHLY'>('MONTHLY');
   const [userTargetBonusRupees, setUserTargetBonusRupees] = useState('');
   const [userActive, setUserActive] = useState(true);
   const [userAssignedManagerId, setUserAssignedManagerId] = useState('');
@@ -341,13 +341,25 @@ export default function AdminUsersScreen() {
     setUserDistrict(user.district || '');
     setUserVillage(user.village || '');
     setUserAddress(user.address || '');
-    setUserDailyTarget(String((user as any).dailyTarget || 30));
+    setUserDailyTarget(
+      String(
+        user.salesTargetPackets != null && user.salesTargetPackets > 0
+          ? user.salesTargetPackets
+          : (user as any).dailyTarget || 30
+      )
+    );
     setUserSalesTargetPackets(
       user.salesTargetPackets != null && user.salesTargetPackets > 0
         ? String(user.salesTargetPackets)
         : ''
     );
-    setUserSalesTargetPeriod(user.salesTargetPeriod === 'DAILY' ? 'DAILY' : 'MONTHLY');
+    setUserSalesTargetPeriod(
+      user.salesTargetPeriod === 'DAILY'
+        ? 'DAILY'
+        : user.salesTargetPeriod === 'WEEKLY'
+          ? 'WEEKLY'
+          : 'MONTHLY'
+    );
     setUserTargetBonusRupees(
       user.targetBonusPaise != null && user.targetBonusPaise > 0
         ? String(Number((user.targetBonusPaise / 100).toFixed(2)))
@@ -570,10 +582,8 @@ export default function AdminUsersScreen() {
         setUserModalSuccess(`Permissions & persona saved for Manager ${selectedUser.name}.`);
         setScreenFeedback({ type: 'success', message: `Permissions saved for Manager ${selectedUser.name}.` });
       } else {
-        const targetNum = parseInt(userDailyTarget, 10);
         await adminApi.updateSeller(selectedUser.id, {
           active: sellerSalesActive,
-          dailyTarget: isNaN(targetNum) ? 30 : targetNum,
           managerId: userAssignedManagerId || undefined,
           allowPriceOverride: sellerPriceOverrideActive,
         } as any);
@@ -1667,7 +1677,13 @@ export default function AdminUsersScreen() {
                               <Text style={styles.infoLabel}>Sales Target</Text>
                               <Text style={styles.infoValueBold}>
                                 {userSalesTargetPackets
-                                  ? `${userSalesTargetPackets} pkts / ${userSalesTargetPeriod === 'DAILY' ? 'day' : 'month'}`
+                                  ? `${userSalesTargetPackets} pkts / ${
+                                      userSalesTargetPeriod === 'DAILY'
+                                        ? 'day'
+                                        : userSalesTargetPeriod === 'WEEKLY'
+                                          ? 'week'
+                                          : 'month'
+                                    }`
                                   : 'Not set'}
                               </Text>
                             </View>
@@ -1686,7 +1702,13 @@ export default function AdminUsersScreen() {
                               <Text style={styles.infoLabel}>Sales Target</Text>
                               <Text style={styles.infoValueBold}>
                                 {userSalesTargetPackets
-                                  ? `${userSalesTargetPackets} pkts / ${userSalesTargetPeriod === 'DAILY' ? 'day' : 'month'}`
+                                  ? `${userSalesTargetPackets} pkts / ${
+                                      userSalesTargetPeriod === 'DAILY'
+                                        ? 'day'
+                                        : userSalesTargetPeriod === 'WEEKLY'
+                                          ? 'week'
+                                          : 'month'
+                                    }`
                                   : 'Not set'}
                               </Text>
                             </View>
@@ -1810,7 +1832,7 @@ export default function AdminUsersScreen() {
                             Sales Target (Optional)
                           </Text>
                           <View style={{ flexDirection: 'row', gap: 6 }}>
-                            {(['MONTHLY', 'DAILY'] as const).map((p) => {
+                            {(['DAILY', 'WEEKLY', 'MONTHLY'] as const).map((p) => {
                               const active = userSalesTargetPeriod === p;
                               return (
                                 <Pressable
@@ -1826,7 +1848,7 @@ export default function AdminUsersScreen() {
                                   }}
                                 >
                                   <Text style={{ fontSize: 11, fontWeight: '700', color: active ? '#FFFFFF' : Colors.light.textSecondary }}>
-                                    {p === 'MONTHLY' ? 'Monthly' : 'Daily'}
+                                    {p === 'DAILY' ? 'Daily' : p === 'WEEKLY' ? 'Weekly' : 'Monthly'}
                                   </Text>
                                 </Pressable>
                               );
@@ -1836,7 +1858,13 @@ export default function AdminUsersScreen() {
                         <View style={styles.formRow}>
                           <View style={{ flex: 1, marginRight: Spacing.sm }}>
                             <Input
-                              label={`Target Packets / ${userSalesTargetPeriod === 'DAILY' ? 'Day' : 'Month'}`}
+                              label={`Target Packets / ${
+                                userSalesTargetPeriod === 'DAILY'
+                                  ? 'Day'
+                                  : userSalesTargetPeriod === 'WEEKLY'
+                                    ? 'Week'
+                                    : 'Month'
+                              }`}
                               value={userSalesTargetPackets}
                               onChangeText={setUserSalesTargetPackets}
                               placeholder="e.g. 150 (blank = none)"
