@@ -67,6 +67,7 @@ export function Input({
           accessibilityLabel={label || rest.placeholder}
           accessibilityHint={helperText}
           aria-invalid={Boolean(error)}
+          {...rest}
           onFocus={(e) => {
             setIsFocused(true);
             rest.onFocus?.(e);
@@ -75,7 +76,6 @@ export function Input({
             setIsFocused(false);
             rest.onBlur?.(e);
           }}
-          {...rest}
         />
         {isPassword ? (
           <Pressable

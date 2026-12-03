@@ -30,7 +30,7 @@ export default function SellerTabsLayout() {
       router.replace('/(auth)/login' as any);
     } else if (!isAllowedSeller) {
       if (effectiveRole === 'SUPER_ADMIN') {
-        router.replace('/(admin)/home' as any);
+        router.replace('/(admin)' as any);
       } else if (effectiveRole === 'MANAGER') {
         router.replace('/(manager)' as any);
       } else {

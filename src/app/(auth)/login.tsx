@@ -83,11 +83,57 @@ export default function LoginScreen() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [lockoutSeconds, setLockoutSeconds] = useState(0);
   const [attemptStatus, setAttemptStatus] = useState<LoginAttemptStatus | null>(null);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
 
   const passwordInputRef = useRef<React.ElementRef<typeof TextInput>>(null);
+  const scrollViewRef = useRef<React.ElementRef<typeof ScrollView>>(null);
+  const cardTopYRef = useRef(0);
+  const passwordBottomYRef = useRef(0);
+  const maxScrollHeightRef = useRef(0);
+  const currentScrollHeightRef = useRef(0);
+  const focusedFieldRef = useRef<'identifier' | 'password' | null>(null);
   const { login, logout } = useAuth();
   const router = useRouter();
   const insets = useSafeAreaInsets();
+
+  const scrollFocusedFieldIntoView = (field: 'identifier' | 'password' | null, kbHeight: number) => {
+    if (!field || kbHeight <= 0) return;
+    const baseHeight = maxScrollHeightRef.current || currentScrollHeightRef.current;
+    const shrunkByOs = Math.max(0, baseHeight - currentScrollHeightRef.current);
+    const remainingOverlap = Platform.OS === 'android' ? Math.max(0, kbHeight - shrunkByOs) : 0;
+    const visibleHeight = Math.max(220, currentScrollHeightRef.current - remainingOverlap);
+
+    const targetBottom =
+      field === 'password'
+        ? cardTopYRef.current + passwordBottomYRef.current + 96
+        : cardTopYRef.current + Math.max(180, passwordBottomYRef.current - 20);
+    const scrollY = Math.max(0, targetBottom - visibleHeight + Spacing.md);
+
+    requestAnimationFrame(() => {
+      scrollViewRef.current?.scrollTo({ y: scrollY, animated: true });
+    });
+  };
+
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+
+    const showSub = Keyboard.addListener(showEvent, (e) => {
+      const nextHeight = e?.endCoordinates?.height ?? 280;
+      setKeyboardHeight(nextHeight);
+      setTimeout(() => {
+        scrollFocusedFieldIntoView(focusedFieldRef.current || 'password', nextHeight);
+      }, 60);
+    });
+    const hideSub = Keyboard.addListener(hideEvent, () => {
+      setKeyboardHeight(0);
+    });
+
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
 
   const activeRole = ROLES[selectedRole];
 
@@ -211,7 +257,7 @@ export default function LoginScreen() {
 
       // Role-based routing based on verified backend user object and selected portal
       if (user.role === 'SUPER_ADMIN') {
-        router.replace('/(admin)/home' as any);
+        router.replace('/(admin)' as any);
       } else if (user.role === 'MANAGER') {
         // Dual-role manager routing distinction
         if (selectedRole === 'seller' && user.isSeller) {
@@ -250,6 +296,9 @@ export default function LoginScreen() {
   }
 
   const isFormValid = identifier.trim().length > 0 && password.length > 0;
+  const shrunkByOs = Math.max(0, maxScrollHeightRef.current - currentScrollHeightRef.current);
+  const androidExtraBottomPadding =
+    Platform.OS === 'android' ? Math.max(0, keyboardHeight - shrunkByOs) : 0;
 
   return (
     <KeyboardAvoidingView
@@ -257,11 +306,20 @@ export default function LoginScreen() {
       style={styles.keyboardView}
     >
       <ScrollView
+        ref={scrollViewRef}
+        onLayout={(e) => {
+          const h = e.nativeEvent.layout.height;
+          currentScrollHeightRef.current = h;
+          if (keyboardHeight === 0 && h > maxScrollHeightRef.current) {
+            maxScrollHeightRef.current = h;
+          }
+        }}
         contentContainerStyle={[
           styles.scrollContent,
+          keyboardHeight > 0 && { justifyContent: 'flex-start' },
           {
             paddingTop: Math.max(insets.top + Spacing.md, Spacing.xl),
-            paddingBottom: insets.bottom + Spacing.huge,
+            paddingBottom: insets.bottom + Spacing.huge + androidExtraBottomPadding + (keyboardHeight > 0 ? Spacing.xxl : 0),
           },
         ]}
         keyboardShouldPersistTaps="handled"
@@ -328,7 +386,12 @@ export default function LoginScreen() {
           </View>
 
           {/* Login Card */}
-          <View style={styles.card}>
+          <View
+            style={styles.card}
+            onLayout={(e) => {
+              cardTopYRef.current = e.nativeEvent.layout.y;
+            }}
+          >
             {/* Active Portal Header Banner */}
             <View
               style={[
@@ -382,6 +445,12 @@ export default function LoginScreen() {
               label="Email Address or Mobile Number"
               value={identifier}
               onChangeText={handleIdentifierChange}
+              onFocus={() => {
+                focusedFieldRef.current = 'identifier';
+                if (keyboardHeight > 0) {
+                  scrollFocusedFieldIntoView('identifier', keyboardHeight);
+                }
+              }}
               onBlur={handleIdentifierBlur}
               autoCapitalize="none"
               keyboardType="email-address"
@@ -396,22 +465,34 @@ export default function LoginScreen() {
             />
 
             {/* Input 2: Password */}
-            <Input
-              inputRef={passwordInputRef}
-              label="Password"
-              value={password}
-              onChangeText={(text) => {
-                setPassword(text);
-                if (error) setError(null);
+            <View
+              onLayout={(e) => {
+                passwordBottomYRef.current = e.nativeEvent.layout.y + e.nativeEvent.layout.height;
               }}
-              isPassword
-              returnKeyType="done"
-              onSubmitEditing={handleLogin}
-              autoComplete="current-password"
-              textContentType="password"
-              importantForAutofill="yes"
-              leftIcon={<Ionicons name="lock-closed-outline" size={18} color={Colors.light.textMuted} />}
-            />
+            >
+              <Input
+                inputRef={passwordInputRef}
+                label="Password"
+                value={password}
+                onFocus={() => {
+                  focusedFieldRef.current = 'password';
+                  if (keyboardHeight > 0) {
+                    scrollFocusedFieldIntoView('password', keyboardHeight);
+                  }
+                }}
+                onChangeText={(text) => {
+                  setPassword(text);
+                  if (error) setError(null);
+                }}
+                isPassword
+                returnKeyType="done"
+                onSubmitEditing={handleLogin}
+                autoComplete="current-password"
+                textContentType="password"
+                importantForAutofill="yes"
+                leftIcon={<Ionicons name="lock-closed-outline" size={18} color={Colors.light.textMuted} />}
+              />
+            </View>
 
             {/* Forgot Password Row */}
             <View style={styles.forgotRow}>

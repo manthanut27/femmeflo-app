@@ -145,5 +145,18 @@ describe('Bottom Sheet Modal Keyboard Resilience Suite', () => {
     );
     assert.match(code, /backdropDismiss/, 'Voice feedback translator modal must provide backdrop dismiss');
   });
+
+  it('verifies (auth)/login.tsx scrolls password input cleanly above Android/iOS keyboard', () => {
+    const loginCode = readComponent('src/app/(auth)/login.tsx');
+    assert.match(loginCode, /scrollFocusedFieldIntoView/, 'Login must scroll focused inputs above keyboard');
+    assert.match(loginCode, /keyboardDidShow/, 'Login must listen for Android keyboardDidShow events');
+    assert.match(loginCode, /androidExtraBottomPadding/, 'Login must reserve scroll space for keyboard height on edge-to-edge Android');
+
+    const inputCode = readComponent('src/components/ui/Input.tsx');
+    assert.ok(
+      inputCode.indexOf('{...rest}') < inputCode.indexOf('onFocus={(e)'),
+      'Input.tsx must spread ...rest before onFocus/onBlur so custom focus handlers do not override internal focus handling'
+    );
+  });
 });
 

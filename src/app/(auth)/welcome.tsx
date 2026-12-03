@@ -1,5 +1,6 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import React, { useState } from 'react';
+import { useRouter } from 'expo-router';
+import React from 'react';
 import {
   Image,
   ScrollView,
@@ -8,8 +9,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { MobileNavigationDrawer } from '@/components/common/MobileNavigationDrawer';
-import { Header } from '@/components/ui/Header';
+import { Button } from '@/components/ui/Button';
 import { PageTransition } from '@/components/ui/PageTransition';
 import {
   BorderRadius,
@@ -20,37 +20,29 @@ import {
   Spacing,
   Typography,
 } from '@/constants/theme';
-import { useAuth } from '@/context/AuthContext';
 
-export default function AdminHomeScreen() {
-  const { user } = useAuth();
+export default function WelcomeLandingScreen() {
+  const router = useRouter();
   const insets = useSafeAreaInsets();
-  const [menuOpen, setMenuOpen] = useState(false);
 
   return (
     <View style={styles.container}>
-      <Header
-        title="Home"
-        showMenu
-        onMenuPress={() => setMenuOpen(true)}
-        showNotificationBell
-      />
-
       <PageTransition style={{ flex: 1 }}>
         <ScrollView
           contentContainerStyle={[
             styles.scrollContent,
-            { paddingBottom: Math.max(insets.bottom + 96, 120) },
+            {
+              paddingTop: Math.max(insets.top + Spacing.xl, Spacing.xxl),
+              paddingBottom: Math.max(insets.bottom + Spacing.xl, Spacing.xxl),
+            },
           ]}
           showsVerticalScrollIndicator={false}
         >
           <View style={styles.contentWrapper}>
             {/* Top Brand Card: FemmeFlo + Sale Management System */}
             <View style={styles.heroBrandCard}>
-              
-
               <Image
-                source={require('../../../../assets/images/femmeflo-logo.png')}
+                source={require('../../../assets/images/femmeflo-logo.png')}
                 style={styles.femmefloLogo}
                 resizeMode="contain"
                 accessibilityRole="image"
@@ -59,7 +51,22 @@ export default function AdminHomeScreen() {
 
               <Text style={styles.systemSubheading}>Sale Management System</Text>
               <Text style={styles.welcomeLine}>
-                Welcome, {user?.name || 'Administrator'}
+                Field Distribution, Inventory & Sales Portal
+              </Text>
+            </View>
+
+            {/* Middle Action: Primary Login Button */}
+            <View style={styles.loginActionBox}>
+              <Button
+                title="Login"
+                variant="primary"
+                size="lg"
+                onPress={() => router.push('/(auth)/login' as any)}
+                icon={<Ionicons name="log-in-outline" size={20} color="#FFFFFF" />}
+                style={styles.loginButton}
+              />
+              <Text style={styles.loginHint}>
+                Sign in with your Field Seller, Area Manager, or Super Admin account
               </Text>
             </View>
 
@@ -68,7 +75,7 @@ export default function AdminHomeScreen() {
               <Text style={styles.masakoOverline}>A BRAND BY</Text>
               <View style={styles.masakoLogoContainer}>
                 <Image
-                  source={require('../../../../assets/images/masako-logo.jpeg')}
+                  source={require('../../../assets/images/masako-logo.jpeg')}
                   style={styles.masakoLogo}
                   resizeMode="contain"
                   accessibilityRole="image"
@@ -76,13 +83,10 @@ export default function AdminHomeScreen() {
                 />
               </View>
               <Text style={styles.masakoCompanyName}>Masako Enterprises Private Limited</Text>
-            
             </View>
           </View>
         </ScrollView>
       </PageTransition>
-
-      <MobileNavigationDrawer visible={menuOpen} onClose={() => setMenuOpen(false)} />
     </View>
   );
 }
@@ -94,8 +98,7 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     flexGrow: 1,
-    paddingTop: Spacing.lg,
-    justifyContent: 'space-between',
+    justifyContent: 'center',
   },
   contentWrapper: {
     flex: 1,
@@ -116,35 +119,10 @@ const styles = StyleSheet.create({
     borderColor: '#FCE7F3',
     ...Shadows.md,
   },
-  brandTopBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: '#FFF1F2',
-    borderWidth: 1,
-    borderColor: '#FECDD3',
-    paddingHorizontal: 12,
-    paddingVertical: 5,
-    borderRadius: 999,
-    marginBottom: Spacing.lg,
-  },
-  brandTopBadgeText: {
-    fontSize: 11.5,
-    fontWeight: '700',
-    color: BrandColors.pink.dark,
-    letterSpacing: 0.4,
-    textTransform: 'uppercase',
-  },
   femmefloLogo: {
     width: 220,
     height: 84,
     marginBottom: Spacing.sm,
-  },
-  femmefloHeading: {
-    fontSize: 30,
-    fontWeight: '800',
-    color: '#006B35',
-    letterSpacing: -0.5,
   },
   systemSubheading: {
     fontSize: 16,
@@ -155,7 +133,23 @@ const styles = StyleSheet.create({
   welcomeLine: {
     ...Typography.caption,
     color: Colors.light.textSecondary,
-    marginTop: Spacing.md,
+    marginTop: Spacing.sm,
+    textAlign: 'center',
+  },
+  loginActionBox: {
+    alignItems: 'center',
+    paddingHorizontal: Spacing.md,
+    gap: Spacing.sm,
+  },
+  loginButton: {
+    width: '100%',
+    maxWidth: 320,
+    ...Shadows.md,
+  },
+  loginHint: {
+    ...Typography.caption,
+    color: Colors.light.textMuted,
+    textAlign: 'center',
   },
   masakoFooterCard: {
     backgroundColor: '#FFFFFF',
@@ -190,12 +184,6 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '700',
     color: '#0F172A',
-    textAlign: 'center',
-  },
-  masakoCaption: {
-    fontSize: 12,
-    color: Colors.light.textSecondary,
-    marginTop: 3,
     textAlign: 'center',
   },
 });

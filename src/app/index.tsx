@@ -12,12 +12,12 @@ export default function StartupScreen() {
     if (isLoading || state === 'INITIALIZING') return;
 
     if (state === 'UNAUTHENTICATED' || state === 'SESSION_EXPIRED' || !user || !role) {
-      router.replace('/(auth)/login' as any);
+      router.replace('/(auth)/welcome' as any);
       return;
     }
 
     if (role === 'SUPER_ADMIN') {
-      router.replace('/(admin)/home' as any);
+      router.replace('/(admin)' as any);
     } else if (role === 'MANAGER') {
       router.replace('/(manager)' as any);
     } else if (role === 'SELLER') {

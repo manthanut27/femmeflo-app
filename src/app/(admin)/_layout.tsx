@@ -71,23 +71,6 @@ export default function AdminTabsLayout() {
       }}
     >
       <Tabs.Screen
-        name="home/index"
-        options={{
-          title: 'Home',
-          tabBarIcon: ({ color, focused }) => (
-            <TabBarIcon
-              name="home-outline"
-              focusedName="home"
-              focused={focused}
-              color={color}
-              size={iconSize}
-              tintColor={BrandColors.pink.dark}
-              isSmallMobile={isSmallMobile}
-            />
-          ),
-        }}
-      />
-      <Tabs.Screen
         name="index"
         options={{
           title: 'Dashboard',

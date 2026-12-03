@@ -27,14 +27,26 @@ describe('Three-Panel Navigation, Admin Home & Bottom Navbar Suite', () => {
     );
   });
 
-  it('verifies Admin Home page contains FemmeFlo, Sale Management System, Masako logo at bottom, and curated Admin Sidebar', () => {
-    const home = readFile('src/app/(admin)/home/index.tsx');
-    assert.match(home, /FemmeFlo/, 'Admin Home must render FemmeFlo branding');
-    assert.match(home, /Sale Management System/, 'Admin Home must render Sale Management System subtitle');
-    assert.match(home, /masako-logo\.jpeg/, 'Admin Home must render Masako logo');
-    assert.match(home, /Masako Enterprises/, 'Admin Home must display Masako Enterprises attribution');
-    assert.match(home, /<MobileNavigationDrawer/, 'Admin Home must provide sidebar navigation drawer');
-    assert.doesNotMatch(home, /Quick Workspace Access|Quick Actions/i, 'Admin Home must not render quick actions grid');
+  it('verifies public Welcome page before login contains FemmeFlo, Sale Management System, Login button, Masako logo, and Admin sidebar config', () => {
+    const welcome = readFile('src/app/(auth)/welcome.tsx');
+    assert.match(welcome, /FemmeFlo/, 'Welcome screen must render FemmeFlo branding');
+    assert.match(welcome, /Sale Management System/, 'Welcome screen must render Sale Management System subtitle');
+    assert.match(welcome, /masako-logo\.jpeg/, 'Welcome screen must render Masako logo');
+    assert.match(welcome, /Masako Enterprises/, 'Welcome screen must display Masako Enterprises attribution');
+    assert.match(welcome, /title="Login"/, 'Welcome screen must provide centered Login button');
+    assert.match(welcome, /\/\(auth\)\/login/, 'Welcome Login button must navigate to existing login page');
+
+    const startup = readFile('src/app/index.tsx');
+    assert.match(startup, /\/\(auth\)\/welcome/, 'Unauthenticated startup must open Welcome page before login');
+    assert.match(startup, /router\.replace\('\/\(admin\)'/, 'Authenticated SUPER_ADMIN must go straight to Admin Dashboard');
+    assert.ok(
+      !fs.existsSync(path.join(rootDir, 'src/app/(admin)/home/index.tsx')),
+      'Admin Home page must be removed from admin panel'
+    );
+
+    const loginSrc = readFile('src/app/(auth)/login.tsx');
+    assert.match(loginSrc, /router\.replace\('\/\(admin\)'/, 'Admin login must route directly to Admin Dashboard');
+    assert.ok(!loginSrc.includes('/(admin)/home'), 'Login must not route to removed Admin Home');
 
     const drawer = readFile('src/components/common/MobileNavigationDrawer.tsx');
     const adminMainSlice = drawer.slice(
@@ -89,7 +101,7 @@ describe('Three-Panel Navigation, Admin Home & Bottom Navbar Suite', () => {
     assert.ok(settings.includes('/(admin)/settings/password'), 'System Settings must include Change Password');
   });
 
-  it('verifies Admin bottom navbar shows Home, Dashboard, Price Approval, Inventory, and Sales Record without Invoices route', () => {
+  it('verifies Admin bottom navbar shows Dashboard, Price Approval, Inventory, and Sales Record without Home or Invoices route', () => {
     const layout = readFile('src/app/(admin)/_layout.tsx');
 
     assert.match(
@@ -98,6 +110,7 @@ describe('Three-Panel Navigation, Admin Home & Bottom Navbar Suite', () => {
       'Admin layout must keep Tabs backBehavior="history"'
     );
     assert.ok(!layout.includes('href: null'), 'Admin tabs must not use href: null');
+    assert.ok(!layout.includes('name="home/index"'), 'Admin layout must remove home/index route');
     assert.ok(!layout.includes('name="invoices/index"'), 'Admin layout must remove invoices/index route');
     assert.ok(
       !fs.existsSync(path.join(rootDir, 'src/app/(admin)/invoices/index.tsx')),
@@ -105,7 +118,6 @@ describe('Three-Panel Navigation, Admin Home & Bottom Navbar Suite', () => {
     );
 
     const visibleTabs = [
-      /name="home\/index"[\s\S]*?title:\s*'Home'/,
       /name="index"[\s\S]*?title:\s*'Dashboard'/,
       /name="approvals\/index"[\s\S]*?isSmallMobile \? 'Approval' : 'Price Approval'/,
       /name="inventory"[\s\S]*?isSmallMobile \? 'Stock' : 'Inventory'/,
@@ -122,9 +134,8 @@ describe('Three-Panel Navigation, Admin Home & Bottom Navbar Suite', () => {
     );
   });
 
-  it('verifies only Home and Dashboard screens across all three panels contain MobileNavigationDrawer', () => {
+  it('verifies only Dashboard/Home screens across all three panels contain MobileNavigationDrawer', () => {
     const allowedDrawerScreens = [
-      'src/app/(admin)/home/index.tsx',
       'src/app/(admin)/index.tsx',
       'src/app/(manager)/index.tsx',
       'src/app/(seller)/index.tsx',
