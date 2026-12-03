@@ -1426,7 +1426,9 @@ export function SellerAttendanceView({
           <Card style={styles.heroCard}>
             <View style={styles.heroHeader}>
               <View style={{ flex: 1, minWidth: 0, marginRight: Spacing.sm }}>
-                <Text style={styles.heroOverline}>Today&apos;s Duty</Text>
+                <Text style={styles.heroOverline}>
+                  {isShiftActive ? 'Ongoing Duty' : "Today's Duty"}
+                </Text>
                 <Text style={styles.heroTimer}>{isShiftActive ? elapsedTime : '--:--:--'}</Text>
               </View>
               <Badge
@@ -1441,7 +1443,7 @@ export function SellerAttendanceView({
                 <View style={styles.heroDetailRow}>
                   <Ionicons name="time-outline" size={16} color={Colors.light.textSecondary} style={{ marginRight: 6 }} />
                   <Text style={styles.heroDetailText}>
-                    Started at{' '}
+                    <Text style={styles.heroDetailKey}>Start Time - </Text>
                     {(() => {
                       const d = new Date(currentShift.startTime);
                       return isNaN(d.getTime())
@@ -1458,13 +1460,15 @@ export function SellerAttendanceView({
                       style={[styles.heroDetailText, { color: BrandColors.green.primary, fontWeight: '600', flex: 1 }]}
                       numberOfLines={2}
                     >
-                      Start: {formatShortAddressLabel(currentShift.startAddress, 'Location saved')}
+                      <Text style={styles.heroDetailKey}>Started From - </Text>
+                      {formatShortAddressLabel(currentShift.startAddress, 'Location saved')}
                     </Text>
                   </View>
                 ) : currentShift.startLatitude ? (
                   <View style={styles.heroDetailRow}>
                     <Ionicons name="location-outline" size={16} color={BrandColors.green.primary} style={{ marginRight: 6 }} />
                     <Text style={[styles.heroDetailText, { color: BrandColors.green.primary, fontWeight: '600' }]}>
+                      <Text style={styles.heroDetailKey}>Started From - </Text>
                       Location saved
                     </Text>
                   </View>
@@ -2670,6 +2674,10 @@ const styles = StyleSheet.create({
     ...Typography.bodySmall,
     fontSize: 14,
     color: Colors.light.textSecondary,
+  },
+  heroDetailKey: {
+    fontWeight: '700',
+    color: Colors.light.heading,
   },
   heroActionRow: {
     marginTop: Spacing.xl,

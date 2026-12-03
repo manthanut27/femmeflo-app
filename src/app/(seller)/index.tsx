@@ -702,7 +702,7 @@ export default function SellerDashboardScreen() {
             {currentShift ? (
               <View style={styles.shiftActionsRow}>
                 <Button
-                  title="Attendance"
+                  title="Today's Duty"
                   variant="secondary"
                   size="sm"
                   onPress={() => router.push('/(seller)/attendance' as any)}
