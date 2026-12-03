@@ -1418,11 +1418,23 @@ export function SellerAttendanceView({
                 <Text style={styles.heroOverline}>Today&apos;s Duty</Text>
                 <Text style={styles.heroTimer}>{isShiftActive ? elapsedTime : '--:--:--'}</Text>
               </View>
-              <Badge
-                label={isShiftActive ? 'ON DUTY' : 'OFF DUTY'}
-                variant={isShiftActive ? 'ACTIVE' : 'neutral'}
-                pulse={isShiftActive}
-              />
+              <View style={styles.heroTopRight}>
+                <Badge
+                  label={isShiftActive ? 'ON DUTY' : 'OFF DUTY'}
+                  variant={isShiftActive ? 'ACTIVE' : 'neutral'}
+                  pulse={isShiftActive}
+                />
+                {isShiftActive ? (
+                  <Button
+                    title="End Duty"
+                    onPress={handleOpenEndShiftModal}
+                    variant="outline"
+                    size="sm"
+                    icon={<Ionicons name="stop-circle-outline" size={14} color={BrandColors.pink.primary} />}
+                    style={styles.heroCornerEndBtn}
+                  />
+                ) : null}
+              </View>
             </View>
 
             {isShiftActive && currentShift ? (
@@ -1504,37 +1516,27 @@ export function SellerAttendanceView({
                   </View>
                 ) : null}
 
-                {/* Quick Duty Actions */}
-                <View style={[styles.heroActionRow, isCompactScreen && styles.heroActionRowStacked]}>
+                {/* Stretched Full-Width Check In / Check Out Action */}
+                <View style={styles.heroActionRow}>
                   {activeShopVisit ? (
                     <Button
                       title={`Check Out · ${activeShopVisit.shopName}`}
                       onPress={() => handleOpenCheckout(activeShopVisit)}
                       variant="primary"
-                      size="md"
-                      icon={<Ionicons name="exit-outline" size={18} color="#FFFFFF" />}
-                      style={[
-                        { backgroundColor: '#16A34A' },
-                        !isCompactScreen ? { flex: 1.4, marginRight: Spacing.sm } : undefined,
-                      ]}
+                      size="lg"
+                      icon={<Ionicons name="exit-outline" size={20} color="#FFFFFF" />}
+                      style={[styles.heroFullActionBtn, { backgroundColor: '#16A34A' }]}
                     />
                   ) : (
                     <Button
                       title="Check In (Visit Shop)"
                       onPress={handleOpenCheckInModal}
                       variant="primary"
-                      size="md"
-                      icon={<Ionicons name="location" size={18} color="#FFFFFF" />}
-                      style={!isCompactScreen ? { flex: 1.4, marginRight: Spacing.sm } : undefined}
+                      size="lg"
+                      icon={<Ionicons name="location" size={20} color="#FFFFFF" />}
+                      style={styles.heroFullActionBtn}
                     />
                   )}
-                  <Button
-                    title="End Duty"
-                    onPress={handleOpenEndShiftModal}
-                    variant="outline"
-                    size="md"
-                    style={!isCompactScreen ? { flex: 0.9 } : undefined}
-                  />
                 </View>
               </View>
             ) : (
@@ -2628,7 +2630,8 @@ const styles = StyleSheet.create({
   },
   heroCard: {
     backgroundColor: Colors.light.surface,
-    padding: Spacing.xl,
+    paddingHorizontal: Spacing.xl,
+    paddingVertical: Spacing.xl + 4,
     borderRadius: Radius.lg,
     borderWidth: 1,
     borderColor: Colors.light.border,
@@ -2641,21 +2644,31 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
     marginBottom: Spacing.lg,
   },
+  heroTopRight: {
+    alignItems: 'flex-end',
+    gap: Spacing.xs,
+  },
+  heroCornerEndBtn: {
+    minHeight: 34,
+    paddingHorizontal: Spacing.sm,
+  },
   heroOverline: {
     ...Typography.overline,
+    fontSize: 12,
     color: Colors.light.textSecondary,
     marginBottom: 4,
   },
   heroTimer: {
     ...Typography.display,
-    fontSize: 36,
-    lineHeight: 42,
+    fontSize: 44,
+    lineHeight: 50,
+    letterSpacing: 0.5,
     color: Colors.light.heading,
   },
   heroDetails: {
     borderTopWidth: 1,
     borderTopColor: Colors.light.borderSubtle,
-    paddingTop: Spacing.md,
+    paddingTop: Spacing.lg,
   },
   heroDetailRow: {
     flexDirection: 'row',
@@ -2664,15 +2677,15 @@ const styles = StyleSheet.create({
   },
   heroDetailText: {
     ...Typography.bodySmall,
+    fontSize: 14,
     color: Colors.light.textSecondary,
   },
   heroActionRow: {
-    flexDirection: 'row',
     marginTop: Spacing.lg,
   },
-  heroActionRowStacked: {
-    flexDirection: 'column',
-    gap: Spacing.sm,
+  heroFullActionBtn: {
+    width: '100%',
+    minHeight: 52,
   },
   offDutyBox: {
     borderTopWidth: 1,
