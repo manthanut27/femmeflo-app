@@ -1382,6 +1382,17 @@ export function SellerAttendanceView({
         subtitle={user?.name ? `${user.name} · Duty & Visits` : 'Daily Duty & Visits'}
         showBack
         onBack={handleBack}
+        rightAction={
+          isShiftActive ? (
+            <Button
+              title="End Duty"
+              size="sm"
+              variant="outline"
+              icon={<Ionicons name="stop-circle-outline" size={15} color={BrandColors.pink.primary} />}
+              onPress={handleOpenEndShiftModal}
+            />
+          ) : undefined
+        }
       />
 
       <ScrollView
@@ -1418,23 +1429,11 @@ export function SellerAttendanceView({
                 <Text style={styles.heroOverline}>Today&apos;s Duty</Text>
                 <Text style={styles.heroTimer}>{isShiftActive ? elapsedTime : '--:--:--'}</Text>
               </View>
-              <View style={styles.heroTopRight}>
-                <Badge
-                  label={isShiftActive ? 'ON DUTY' : 'OFF DUTY'}
-                  variant={isShiftActive ? 'ACTIVE' : 'neutral'}
-                  pulse={isShiftActive}
-                />
-                {isShiftActive ? (
-                  <Button
-                    title="End Duty"
-                    onPress={handleOpenEndShiftModal}
-                    variant="outline"
-                    size="sm"
-                    icon={<Ionicons name="stop-circle-outline" size={14} color={BrandColors.pink.primary} />}
-                    style={styles.heroCornerEndBtn}
-                  />
-                ) : null}
-              </View>
+              <Badge
+                label={isShiftActive ? 'ON DUTY' : 'OFF DUTY'}
+                variant={isShiftActive ? 'ACTIVE' : 'neutral'}
+                pulse={isShiftActive}
+              />
             </View>
 
             {isShiftActive && currentShift ? (
@@ -2631,37 +2630,29 @@ const styles = StyleSheet.create({
   heroCard: {
     backgroundColor: Colors.light.surface,
     paddingHorizontal: Spacing.xl,
-    paddingVertical: Spacing.xl + 4,
+    paddingVertical: Spacing.xxl,
     borderRadius: Radius.lg,
     borderWidth: 1,
     borderColor: Colors.light.border,
-    marginBottom: Spacing.lg,
+    marginBottom: Spacing.xl,
     ...Shadows.sm,
   },
   heroHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
-    marginBottom: Spacing.lg,
-  },
-  heroTopRight: {
-    alignItems: 'flex-end',
-    gap: Spacing.xs,
-  },
-  heroCornerEndBtn: {
-    minHeight: 34,
-    paddingHorizontal: Spacing.sm,
+    marginBottom: Spacing.xl,
   },
   heroOverline: {
     ...Typography.overline,
-    fontSize: 12,
+    fontSize: 13,
     color: Colors.light.textSecondary,
-    marginBottom: 4,
+    marginBottom: 6,
   },
   heroTimer: {
     ...Typography.display,
-    fontSize: 44,
-    lineHeight: 50,
+    fontSize: 52,
+    lineHeight: 58,
     letterSpacing: 0.5,
     color: Colors.light.heading,
   },
@@ -2673,7 +2664,7 @@ const styles = StyleSheet.create({
   heroDetailRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: Spacing.sm,
+    marginBottom: Spacing.sm + 2,
   },
   heroDetailText: {
     ...Typography.bodySmall,
@@ -2681,11 +2672,11 @@ const styles = StyleSheet.create({
     color: Colors.light.textSecondary,
   },
   heroActionRow: {
-    marginTop: Spacing.lg,
+    marginTop: Spacing.xl,
   },
   heroFullActionBtn: {
     width: '100%',
-    minHeight: 52,
+    minHeight: 58,
   },
   offDutyBox: {
     borderTopWidth: 1,
