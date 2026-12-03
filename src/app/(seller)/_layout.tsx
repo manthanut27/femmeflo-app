@@ -1,22 +1,16 @@
-import { Tabs, usePathname, useRouter } from 'expo-router';
-import React, { useEffect, useRef } from 'react';
+import { Tabs, useRouter } from 'expo-router';
+import React, { useEffect } from 'react';
 import { ActivityIndicator, Platform, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { sellerApi } from '@/api/seller';
 import { AutoHideBottomTabBar } from '@/components/navigation/AutoHideBottomTabBar';
 import { TabBarIcon } from '@/components/ui/TabBarIcon';
 import { BrandColors, Colors, Shadows } from '@/constants/theme';
 import { useAuth } from '@/context/AuthContext';
-import { draftStorage } from '@/utils/draftStorage';
 import { useResponsiveLayout } from '@/utils/responsive';
 
 export default function SellerTabsLayout() {
   const { user, role, state, isLoading } = useAuth();
   const router = useRouter();
-  const pathname = usePathname();
-  const pathnameRef = useRef(pathname);
-  pathnameRef.current = pathname;
-  const hasResolvedInitialDutyLandingRef = useRef<string | null>(null);
   const insets = useSafeAreaInsets();
   const { width, isSmallMobile, isTablet } = useResponsiveLayout();
 
@@ -44,59 +38,6 @@ export default function SellerTabsLayout() {
       }
     }
   }, [user, state, isLoading, router, isAllowedSeller, effectiveRole]);
-
-  // On app open / seller session start, land on Today's Duty if duty is active; otherwise stay on Home
-  useEffect(() => {
-    if (isLoading || state === 'INITIALIZING' || !user?.id || !isAllowedSeller) return;
-    if (hasResolvedInitialDutyLandingRef.current === user.id) return;
-    hasResolvedInitialDutyLandingRef.current = user.id;
-
-    let cancelled = false;
-    const isOnDefaultHome = () =>
-      pathnameRef.current === '/' || pathnameRef.current === '/(seller)' || pathnameRef.current === '';
-
-    (async () => {
-      let redirectedFromCache = false;
-      const cached = await draftStorage.getActiveShift(user.id).catch(() => null);
-      if (
-        !cancelled &&
-        cached &&
-        cached.startTime &&
-        !cached.endTime &&
-        cached.status !== 'COMPLETED' &&
-        isOnDefaultHome()
-      ) {
-        redirectedFromCache = true;
-        router.replace('/(seller)/attendance' as any);
-      }
-
-      try {
-        const res = await sellerApi.getCurrentShift();
-        if (cancelled) return;
-        const liveShift = (res as any)?.shift ?? (res as any)?.data?.shift ?? null;
-        const hasLiveActiveShift = Boolean(
-          liveShift && liveShift.startTime && !liveShift.endTime && liveShift.status !== 'COMPLETED'
-        );
-
-        if (hasLiveActiveShift) {
-          if (!redirectedFromCache && isOnDefaultHome()) {
-            router.replace('/(seller)/attendance' as any);
-          }
-        } else if (res && 'shift' in (res as any) && liveShift === null) {
-          await draftStorage.clearActiveShift(user.id).catch(() => {});
-          if (redirectedFromCache && pathnameRef.current === '/attendance') {
-            router.replace('/(seller)' as any);
-          }
-        }
-      } catch {
-        // Offline or network error: keep cached active-shift routing decision
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [user?.id, isLoading, state, isAllowedSeller, router]);
 
   if (isLoading || state === 'INITIALIZING' || !user || !isAllowedSeller) {
     return (
