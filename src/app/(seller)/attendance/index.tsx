@@ -1383,6 +1383,14 @@ export function SellerAttendanceView({
     : null;
   const isShiftActive = Boolean(currentShift && currentShift.startTime && !currentShift.endTime);
 
+  const todayTotalTimer = useMemo(() => {
+    const secs = Math.max(0, Math.round(overallMetrics.totalDurationSeconds || 0));
+    const hrs = Math.floor(secs / 3600);
+    const mins = Math.floor((secs % 3600) / 60);
+    const remSecs = secs % 60;
+    return [hrs, mins, remSecs].map((v) => String(v).padStart(2, '0')).join(':');
+  }, [overallMetrics.totalDurationSeconds]);
+
   if (loading) {
     return <LoadingState message="Loading attendance..." />;
   }
@@ -1441,7 +1449,7 @@ export function SellerAttendanceView({
                 <Text style={styles.heroOverline}>
                   {isShiftActive ? 'Ongoing Duty' : "Today's Duty"}
                 </Text>
-                <Text style={styles.heroTimer}>{isShiftActive ? elapsedTime : '--:--:--'}</Text>
+                <Text style={styles.heroTimer}>{isShiftActive ? elapsedTime : todayTotalTimer}</Text>
               </View>
               <Badge
                 label={isShiftActive ? 'ON DUTY' : 'OFF DUTY'}
@@ -1565,7 +1573,7 @@ export function SellerAttendanceView({
                   variant="primary"
                   size="lg"
                   icon={<Ionicons name="scan-circle-outline" size={20} color="#FFFFFF" />}
-                  style={{ marginTop: Spacing.md }}
+                  style={[styles.heroFullActionBtn, { marginTop: Spacing.lg }]}
                 />
               </View>
             )}
