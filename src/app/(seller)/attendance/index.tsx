@@ -1538,14 +1538,6 @@ export function SellerAttendanceView({
                     <View style={styles.activeShopRight}>
                       <Text style={styles.activeShopTimerLabel}>STAY TIME</Text>
                       <Text style={styles.activeShopTimerValue}>{activeShopElapsed}</Text>
-                      <TouchableOpacity
-                        style={styles.activeShopCheckoutBtn}
-                        onPress={() => handleOpenCheckout(activeShopVisit)}
-                        activeOpacity={0.8}
-                      >
-                        <Ionicons name="exit-outline" size={14} color="#FFFFFF" style={{ marginRight: 4 }} />
-                        <Text style={styles.activeShopCheckoutBtnText}>Check Out</Text>
-                      </TouchableOpacity>
                     </View>
                   </View>
                 ) : null}
