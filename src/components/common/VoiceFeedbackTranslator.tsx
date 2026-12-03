@@ -30,8 +30,8 @@ import {
   Typography,
 } from '@/constants/theme';
 import {
+  getSpeechSupportError,
   SpeechRecognizer,
-  isSpeechRecognitionSupported,
   type SupportedSpeechLanguage,
 } from '@/utils/voiceUtils';
 
@@ -133,7 +133,7 @@ export function VoiceFeedbackTranslator({
     setSpeechError(null);
 
     if (!recognizerRef.current?.isSupported()) {
-      setSpeechError('Speech recognition is unavailable on this device. You can type feedback directly or tap quick chips below.');
+      setSpeechError(getSpeechSupportError());
       return;
     }
 

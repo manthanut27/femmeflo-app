@@ -11,6 +11,8 @@ import {
   mapSpeechError,
   selectPreferredAndroidSpeechService,
   buildSpeechStartOptions,
+  isSpeechRecognitionSupported,
+  getSpeechSupportError,
   type SpeechRecognitionResult,
 } from '../utils/voiceUtils.ts';
 import type { CheckOutPayload, CreateSalePayload, UpdateSalePayload } from '../api/types.ts';
@@ -106,7 +108,9 @@ describe('FemmeFlo Voice Feedback & Hindi/Hinglish Translation Acceptance Suite'
     assert.equal(result.originalText, text);
     assert.ok(result.translatedText.length > 0);
     // Field agent's text is never lost!
-    assert.ok(result.provider === 'client-fallback' || result.provider === 'verbatim-fallback' || result.provider === 'server-mistral');
+    assert.ok(
+      ['server-mistral', 'google-translate', 'client-fallback', 'verbatim-fallback'].includes(result.provider!)
+    );
   });
 
   // Test 8: Slow network and timeout handling
@@ -251,6 +255,43 @@ describe('FemmeFlo Voice Feedback & Hindi/Hinglish Translation Acceptance Suite'
       translatorSrc.includes('latestTranscriptRef') && translatorSrc.includes('hasProcessedTranscriptRef'),
       'VoiceFeedbackTranslator must safely process pending transcript in onEnd'
     );
+  });
+
+  // Test 14: Android Speak-to-write availability & manifest queries
+  it('Scenario 14: Android speech support handles OEM quirks without false unsupported errors and declares Google Speech queries', () => {
+    // Even if isRecognitionAvailable() returns false on an OEM ROM, having services or on-device support succeeds
+    assert.equal(
+      isSpeechRecognitionSupported(
+        {
+          isRecognitionAvailable: () => false,
+          supportsOnDeviceRecognition: () => true,
+        },
+        'android'
+      ),
+      true
+    );
+    assert.equal(
+      isSpeechRecognitionSupported(
+        {
+          isRecognitionAvailable: () => false,
+          getSpeechRecognitionServices: () => ['com.google.android.tts'],
+        },
+        'android'
+      ),
+      true
+    );
+    assert.equal(isSpeechRecognitionSupported(null, 'android'), false);
+
+    assert.match(getSpeechSupportError(null, 'android'), /latest FemmeFlo APK/i);
+    assert.match(mapSpeechError({ error: 'service-not-allowed' }), /Google Speech service/i);
+
+    const manifestSrc = readFileSync(
+      resolve(process.cwd(), 'android/app/src/main/AndroidManifest.xml'),
+      'utf8'
+    );
+    assert.ok(manifestSrc.includes('com.google.android.tts'), 'AndroidManifest must declare com.google.android.tts query');
+    assert.ok(manifestSrc.includes('com.google.android.as'), 'AndroidManifest must declare com.google.android.as query');
+    assert.ok(manifestSrc.includes('android.speech.action.RECOGNIZE_SPEECH'), 'AndroidManifest must declare RECOGNIZE_SPEECH intent query');
   });
 });
 

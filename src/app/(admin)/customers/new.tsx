@@ -31,6 +31,7 @@ import {
   type GpsAcquisitionStatus,
 } from '@/utils/locationUtils';
 import {
+  getSpeechSupportError,
   SpeechRecognizer,
   type SupportedSpeechLanguage
 } from '@/utils/voiceUtils';
@@ -379,7 +380,7 @@ export default function AdminAddCustomerScreen() {
     }
     const recognizer = recognizerRef.current;
     if (!recognizer.isSupported()) {
-      setVoiceError('Speech recognition is not supported in this browser/device. Please type manually.');
+      setVoiceError(getSpeechSupportError());
       return;
     }
 

@@ -1,15 +1,17 @@
 // Safe platform resolution without hard dependency on react-native in node test runner
 let Platform: { OS: 'android' | 'ios' | 'web' | 'node' | string } = { OS: 'android' };
-if (typeof window !== 'undefined' && typeof document !== 'undefined') {
-  Platform = { OS: 'web' };
-} else {
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const rn = require('react-native');
-    if (rn?.Platform) {
-      Platform = rn.Platform;
-    }
-  } catch {
+try {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const rn = require('react-native');
+  if (rn?.Platform?.OS) {
+    Platform = rn.Platform;
+  } else if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+    Platform = { OS: 'web' };
+  }
+} catch {
+  if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+    Platform = { OS: 'web' };
+  } else {
     Platform = { OS: 'node' };
   }
 }
@@ -30,14 +32,38 @@ export interface VoiceListenerCallbacks {
   onVolumeChange?: (volume: number) => void;
 }
 
-// Safely obtain native ExpoSpeechRecognitionModule without breaking test environments
-let NativeSpeechModule: any = null;
-try {
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
-  const speechPkg = require('expo-speech-recognition');
-  NativeSpeechModule = speechPkg?.ExpoSpeechRecognitionModule || null;
-} catch {
-  NativeSpeechModule = null;
+// Lazily resolve ExpoSpeechRecognitionModule without triggering requireNativeModule throw when absent (e.g. Expo Go)
+let cachedNativeSpeechModule: any = null;
+function getNativeSpeechModule(): any {
+  if (cachedNativeSpeechModule) return cachedNativeSpeechModule;
+
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const core = require('expo-modules-core');
+    if (typeof core?.requireOptionalNativeModule === 'function') {
+      const opt = core.requireOptionalNativeModule('ExpoSpeechRecognition');
+      if (!opt) {
+        return null;
+      }
+      cachedNativeSpeechModule = opt;
+      return cachedNativeSpeechModule;
+    }
+  } catch {
+    // Ignore when expo-modules-core is unavailable (e.g. Node test runner)
+  }
+
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const speechPkg = require('expo-speech-recognition');
+    if (speechPkg?.ExpoSpeechRecognitionModule) {
+      cachedNativeSpeechModule = speechPkg.ExpoSpeechRecognitionModule;
+      return cachedNativeSpeechModule;
+    }
+  } catch {
+    // Ignore when native module is absent
+  }
+
+  return null;
 }
 
 /**
@@ -50,6 +76,9 @@ export function mapSpeechError(error: any): string {
   const lower = String(code).toLowerCase();
   if (lower.includes('no-speech') || lower.includes('speech_timeout') || lower.includes('speech-timeout') || lower.includes('no_match') || lower.includes('nomatch')) {
     return 'No speech detected. Please speak clearly into your microphone.';
+  }
+  if (lower.includes('service-not-allowed') || lower.includes('audio-capture') || lower.includes('no service found')) {
+    return 'Google Speech service is unavailable or disabled on this phone. Enable "Speech Recognition & Synthesis from Google" or Google App in Android Settings.';
   }
   if (lower.includes('not-allowed') || lower.includes('denied') || lower.includes('permission') || lower.includes('audio_record_permission')) {
     return 'Microphone permission was denied. Please enable microphone access in your device settings.';
@@ -132,26 +161,58 @@ export function buildSpeechStartOptions(
 /**
  * Checks whether speech recognition is available on the current device.
  */
-export function isSpeechRecognitionSupported(): boolean {
-  if (Platform.OS === 'web') {
+export function isSpeechRecognitionSupported(
+  modOverride?: any,
+  platformOs: string = Platform.OS
+): boolean {
+  if (platformOs === 'web') {
     if (typeof window !== 'undefined') {
       return Boolean((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);
     }
     return false;
   }
 
-  if (NativeSpeechModule) {
-    try {
-      if (typeof NativeSpeechModule.isRecognitionAvailable === 'function') {
-        return NativeSpeechModule.isRecognitionAvailable();
-      }
-      return true;
-    } catch {
-      return false;
-    }
+  const nativeMod = modOverride !== undefined ? modOverride : getNativeSpeechModule();
+  if (!nativeMod) {
+    return false;
   }
 
-  return false;
+  try {
+    if (typeof nativeMod.isRecognitionAvailable === 'function' && nativeMod.isRecognitionAvailable()) {
+      return true;
+    }
+    if (typeof nativeMod.supportsOnDeviceRecognition === 'function' && nativeMod.supportsOnDeviceRecognition()) {
+      return true;
+    }
+    if (typeof nativeMod.getSpeechRecognitionServices === 'function') {
+      const services = nativeMod.getSpeechRecognitionServices();
+      if (Array.isArray(services) && services.length > 0) {
+        return true;
+      }
+    }
+    // On some Android OEM ROMs (MIUI, ColorOS, FuntouchOS), isRecognitionAvailable() returns false
+    // until recognition starts or binds explicitly to a service, so allow start() to attempt binding.
+    return platformOs === 'android';
+  } catch {
+    return platformOs === 'android';
+  }
+}
+
+/**
+ * Returns an actionable error explanation when speech recognition cannot run on the device.
+ */
+export function getSpeechSupportError(
+  modOverride?: any,
+  platformOs: string = Platform.OS
+): string {
+  if (platformOs === 'web') {
+    return 'Speech recognition is not supported in this browser. Please type your note manually.';
+  }
+  const nativeMod = modOverride !== undefined ? modOverride : getNativeSpeechModule();
+  if (!nativeMod) {
+    return 'Voice recognition module is missing from this build. Please install the latest FemmeFlo APK (not Expo Go) or type manually.';
+  }
+  return 'Speech recognition is unavailable on this device. Enable Google Speech Services in Android Settings or type manually.';
 }
 
 /**
@@ -163,9 +224,10 @@ export async function requestSpeechPermissions(): Promise<{ granted: boolean; er
     return { granted: true };
   }
 
-  if (NativeSpeechModule && typeof NativeSpeechModule.requestPermissionsAsync === 'function') {
+  const nativeMod = getNativeSpeechModule();
+  if (nativeMod && typeof nativeMod.requestPermissionsAsync === 'function') {
     try {
-      const res = await NativeSpeechModule.requestPermissionsAsync();
+      const res = await nativeMod.requestPermissionsAsync();
       if (res.granted) {
         return { granted: true };
       }
@@ -200,33 +262,34 @@ export class SpeechRecognizer {
     return isSpeechRecognitionSupported();
   }
 
-  private resolveAndroidServiceCandidates(): Array<string | undefined> {
-    if (Platform.OS !== 'android' || !NativeSpeechModule) {
-      return [undefined];
+  private resolveAndroidServiceCandidates(nativeMod: any): Array<{ servicePackage?: string; onDevice?: boolean }> {
+    if (Platform.OS !== 'android' || !nativeMod) {
+      return [{}];
     }
 
     try {
       const services: string[] =
-        typeof NativeSpeechModule.getSpeechRecognitionServices === 'function'
-          ? NativeSpeechModule.getSpeechRecognitionServices()
+        typeof nativeMod.getSpeechRecognitionServices === 'function'
+          ? nativeMod.getSpeechRecognitionServices()
           : [];
       const defaultPkg: string | undefined =
-        typeof NativeSpeechModule.getDefaultRecognitionService === 'function'
-          ? NativeSpeechModule.getDefaultRecognitionService()?.packageName
+        typeof nativeMod.getDefaultRecognitionService === 'function'
+          ? nativeMod.getDefaultRecognitionService()?.packageName
           : undefined;
 
       const preferred = selectPreferredAndroidSpeechService(services, defaultPkg);
-      const candidates: Array<string | undefined> = [];
-      if (preferred) candidates.push(preferred);
+      const candidates: Array<{ servicePackage?: string; onDevice?: boolean }> = [];
+      if (preferred) candidates.push({ servicePackage: preferred });
       if (services.includes('com.google.android.googlequicksearchbox') && preferred !== 'com.google.android.googlequicksearchbox') {
-        candidates.push('com.google.android.googlequicksearchbox');
+        candidates.push({ servicePackage: 'com.google.android.googlequicksearchbox' });
       }
-      if (!candidates.includes(undefined)) {
-        candidates.push(undefined);
+      candidates.push({});
+      if (typeof nativeMod.supportsOnDeviceRecognition === 'function' && nativeMod.supportsOnDeviceRecognition()) {
+        candidates.push({ onDevice: true });
       }
       return candidates;
     } catch {
-      return [undefined];
+      return [{}];
     }
   }
 
@@ -252,14 +315,15 @@ export class SpeechRecognizer {
     }
 
     // 2. Native Path (Android / iOS)
-    if (Platform.OS !== 'web' && NativeSpeechModule) {
-      const serviceCandidates = this.resolveAndroidServiceCandidates();
-      this.startNativeWithFallback(callbacks, lang, serviceCandidates, 0);
+    const nativeMod = getNativeSpeechModule();
+    if (Platform.OS !== 'web' && nativeMod) {
+      const serviceCandidates = this.resolveAndroidServiceCandidates(nativeMod);
+      this.startNativeWithFallback(nativeMod, callbacks, lang, serviceCandidates, 0);
       return;
     }
 
     // 3. Web Path (Fallback on web browser)
-    if (typeof window !== 'undefined') {
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
       const SpeechRecognition =
         (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
 
@@ -319,13 +383,14 @@ export class SpeechRecognizer {
       }
     }
 
-    callbacks.onError?.('Speech recognition is not supported on this platform.');
+    callbacks.onError?.(getSpeechSupportError());
   }
 
   private startNativeWithFallback(
+    nativeMod: any,
     callbacks: VoiceListenerCallbacks,
     lang: SupportedSpeechLanguage,
-    serviceCandidates: Array<string | undefined>,
+    serviceCandidates: Array<{ servicePackage?: string; onDevice?: boolean }>,
     candidateIndex: number
   ): void {
     try {
@@ -335,10 +400,10 @@ export class SpeechRecognizer {
       let receivedTranscript = false;
       let nomatchFired = false;
       let retrying = false;
-      const servicePackage = serviceCandidates[candidateIndex];
+      const candidate = serviceCandidates[candidateIndex] || {};
 
       // Listen for start
-      const startSub = NativeSpeechModule.addListener('start', () => {
+      const startSub = nativeMod.addListener('start', () => {
         this.isListening = true;
         this.isStopping = false;
         callbacks.onStart?.();
@@ -346,7 +411,7 @@ export class SpeechRecognizer {
       if (startSub?.remove) this.removeListeners.push(() => startSub.remove());
 
       // Listen for results (live interim and final)
-      const resultSub = NativeSpeechModule.addListener('result', (event: any) => {
+      const resultSub = nativeMod.addListener('result', (event: any) => {
         const results = Array.isArray(event?.results) ? event.results : [];
         const match = results.find((r: any) => typeof r?.transcript === 'string' && r.transcript.trim().length > 0);
         const best = match?.transcript?.trim() || '';
@@ -362,13 +427,13 @@ export class SpeechRecognizer {
       if (resultSub?.remove) this.removeListeners.push(() => resultSub.remove());
 
       // Listen for nomatch (Android may emit nomatch without emitting error)
-      const nomatchSub = NativeSpeechModule.addListener('nomatch', () => {
+      const nomatchSub = nativeMod.addListener('nomatch', () => {
         nomatchFired = true;
       });
       if (nomatchSub?.remove) this.removeListeners.push(() => nomatchSub.remove());
 
       // Listen for audio pulse / volume changes
-      const volumeSub = NativeSpeechModule.addListener('volumechange', (event: any) => {
+      const volumeSub = nativeMod.addListener('volumechange', (event: any) => {
         if (typeof event?.value === 'number') {
           callbacks.onVolumeChange?.(event.value);
         }
@@ -376,7 +441,7 @@ export class SpeechRecognizer {
       if (volumeSub?.remove) this.removeListeners.push(() => volumeSub.remove());
 
       // Listen for errors
-      const errorSub = NativeSpeechModule.addListener('error', (event: any) => {
+      const errorSub = nativeMod.addListener('error', (event: any) => {
         this.clearStopFallbackTimer();
         const errCode = String(event?.error || event?.message || '').toLowerCase();
         const canRetryService =
@@ -385,6 +450,7 @@ export class SpeechRecognizer {
           (errCode.includes('language') ||
             errCode.includes('not-supported') ||
             errCode.includes('service-not-allowed') ||
+            errCode.includes('audio-capture') ||
             errCode.includes('client'));
 
         if (canRetryService) {
@@ -393,7 +459,7 @@ export class SpeechRecognizer {
           this.isStopping = false;
           this.cleanupListeners();
           setTimeout(() => {
-            this.startNativeWithFallback(callbacks, lang, serviceCandidates, candidateIndex + 1);
+            this.startNativeWithFallback(nativeMod, callbacks, lang, serviceCandidates, candidateIndex + 1);
           }, 120);
           return;
         }
@@ -406,7 +472,7 @@ export class SpeechRecognizer {
       if (errorSub?.remove) this.removeListeners.push(() => errorSub.remove());
 
       // Listen for end (wait until native recognizer finishes delivering onResults)
-      const endSub = NativeSpeechModule.addListener('end', () => {
+      const endSub = nativeMod.addListener('end', () => {
         if (retrying) return;
         this.clearStopFallbackTimer();
         this.isListening = false;
@@ -419,8 +485,11 @@ export class SpeechRecognizer {
       });
       if (endSub?.remove) this.removeListeners.push(() => endSub.remove());
 
-      const startOptions = buildSpeechStartOptions(lang, servicePackage);
-      NativeSpeechModule.start(startOptions);
+      const startOptions = buildSpeechStartOptions(lang, candidate.servicePackage);
+      if (candidate.onDevice) {
+        startOptions.requiresOnDeviceRecognition = true;
+      }
+      nativeMod.start(startOptions);
       this.isListening = true;
       this.isStopping = false;
     } catch (err: any) {
@@ -439,9 +508,10 @@ export class SpeechRecognizer {
     this.isListening = false;
     this.clearStopFallbackTimer();
 
-    if (Platform.OS !== 'web' && NativeSpeechModule) {
+    const nativeMod = getNativeSpeechModule();
+    if (Platform.OS !== 'web' && nativeMod) {
       try {
-        NativeSpeechModule.stop();
+        nativeMod.stop();
       } catch {
         // Safe ignore
       }
@@ -472,9 +542,10 @@ export class SpeechRecognizer {
 
   abort(): void {
     this.clearStopFallbackTimer();
-    if (Platform.OS !== 'web' && NativeSpeechModule) {
+    const nativeMod = getNativeSpeechModule();
+    if (Platform.OS !== 'web' && nativeMod) {
       try {
-        NativeSpeechModule.abort();
+        nativeMod.abort();
       } catch {
         // Safe ignore
       }
