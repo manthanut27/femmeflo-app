@@ -306,11 +306,15 @@ export function SellerAttendanceView({
         };
         setCurrentShift(merged);
         await draftStorage.saveActiveShift(userId, merged).catch(() => {});
+      } else if (shiftRes === null || active === null) {
+        if (cached && cached.id?.startsWith('shift_local_') && cached.status === 'ACTIVE' && !cached.endTime) {
+          setCurrentShift(cached);
+        } else {
+          setCurrentShift(null);
+          await draftStorage.clearActiveShift(userId).catch(() => {});
+        }
       } else if (cached && cached.status === 'ACTIVE' && !cached.endTime) {
         setCurrentShift(cached);
-      } else if (shiftRes === null || active === null) {
-        setCurrentShift(null);
-        await draftStorage.clearActiveShift(userId).catch(() => {});
       }
 
       const histList = (historyRes as any)?.items ?? (historyRes as any)?.shifts ?? [];
@@ -1324,12 +1328,25 @@ export function SellerAttendanceView({
       Alert.alert('Duty Ended', `Today's duty ended.\nTotal travel: ${totalDist}${measurementNote}.`);
       loadShiftData();
     } catch (err: any) {
+      const msg = String(err?.message || '');
+      if (msg.toLowerCase().includes('no active shift')) {
+        setCurrentShift(null);
+        await draftStorage.clearActiveShift(userId).catch(() => {});
+        setEndNotes('');
+        setFeedback({
+          type: 'info',
+          title: 'Duty Already Ended',
+          message: 'Your shift was already closed on the server. Screen synced to Off Duty.',
+        });
+        loadShiftData();
+        return;
+      }
       setFeedback({
         type: 'error',
         title: 'Error',
-        message: err.message || 'Unable to end shift.',
+        message: msg || 'Unable to end shift.',
       });
-      Alert.alert('Error', err.message || 'Unable to end shift.');
+      Alert.alert('Error', msg || 'Unable to end shift.');
     } finally {
       setIsEndingShift(false);
     }
