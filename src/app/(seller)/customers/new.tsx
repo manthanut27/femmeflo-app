@@ -8,6 +8,10 @@ import type { DropdownOption } from '@/components/ui/SearchableDropdownModal';
 import { useAuth } from '@/context/AuthContext';
 import { useShopLocationAddress } from '@/hooks/useShopLocationAddress';
 import { draftStorage } from '@/utils/draftStorage';
+import {
+  findDuplicateCustomerMatch,
+  formatDuplicateCustomerMessage,
+} from '@/utils/customerDuplicateCheck';
 import { compressImage, DEFAULT_IMAGE_PICKER_OPTIONS } from '@/utils/imageUtils';
 import { isWithinIndiaBounds, sanitizeIndiaCoordinates } from '@/utils/locationUtils';
 import * as ImagePicker from 'expo-image-picker';
@@ -228,6 +232,27 @@ export default function AddCustomerScreen() {
         (locationMode === 'CURRENT' && longitude != null && isWithinIndiaBounds(latitude ?? 0, longitude)
           ? coords.longitude
           : undefined);
+
+      const knownCustomersRes = await sellerApi.listCustomers({ page: 1, pageSize: 100 }).catch(() => null);
+      const dupMatch = knownCustomersRes?.items
+        ? findDuplicateCustomerMatch(knownCustomersRes.items, {
+            phone: phone.trim(),
+            latitude: effectiveLat,
+            longitude: effectiveLng,
+          })
+        : null;
+      if (dupMatch) {
+        const dupMsg = formatDuplicateCustomerMessage(dupMatch);
+        setFeedback({ type: 'error', title: 'Shop Already Exists', message: dupMsg });
+        Alert.alert('Shop Already Exists', dupMsg, [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Use Existing Shop',
+            onPress: () => router.replace(`/(seller)/customers/${dupMatch.customer.id}` as any),
+          },
+        ]);
+        return;
+      }
 
       const res = await sellerApi.createCustomer({
         shopName: shopName.trim(),

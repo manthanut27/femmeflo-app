@@ -12,6 +12,10 @@ import {
 import { resolveKnownUserRole } from '../utils/roleLoginValidator.ts';
 import { composeFallbackSellerReport } from '../utils/reportFilterUtils.ts';
 import {
+  findDuplicateCustomerMatch,
+  formatDuplicateCustomerMessage,
+} from '../utils/customerDuplicateCheck.ts';
+import {
   MOCK_ADMIN_DASHBOARD,
   MOCK_ALL_MANAGERS,
   MOCK_ALL_SELLERS,
@@ -347,6 +351,14 @@ export async function handleMockRequest<T>(endpoint: string, options: RequestOpt
   if ((cleanEndpoint === 'seller/customers' || cleanEndpoint === 'manager/customers' || cleanEndpoint === 'admin/customers') && method === 'POST') {
     if (cleanEndpoint === 'manager/customers' && mockDb.currentUser.role === 'MANAGER' && !canOnboardCustomers(mockDb.currentUser)) {
       throw new ApiError('Forbidden: Your territory manager account does not have permission to onboard customers.', 403);
+    }
+    const dupMatch = findDuplicateCustomerMatch(mockDb.customers, {
+      phone: body.phone,
+      latitude: body.latitude != null ? Number(body.latitude) : null,
+      longitude: body.longitude != null ? Number(body.longitude) : null,
+    });
+    if (dupMatch) {
+      throw new ApiError(formatDuplicateCustomerMessage(dupMatch), 409);
     }
     const category = mockDb.categories.find((cat) => cat.id === body.categoryId) || mockDb.categories[0];
     const newCustomer: CustomerItem = {

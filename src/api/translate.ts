@@ -56,31 +56,48 @@ async function clientFallbackTranslate(
   const trimmed = text.trim();
   if (!trimmed) return '';
 
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 4000);
+  const requestGoogle = async (sl: string): Promise<string> => {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 4500);
 
-  try {
-    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(
-      sourceLang
-    )}&tl=${encodeURIComponent(targetLang)}&dt=t&q=${encodeURIComponent(trimmed)}`;
+    try {
+      const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(
+        sl
+      )}&tl=${encodeURIComponent(targetLang)}&dt=t&q=${encodeURIComponent(trimmed)}`;
 
-    const res = await fetch(url, { signal: controller.signal });
-    if (res.ok) {
-      const data = await res.json();
-      if (Array.isArray(data) && Array.isArray(data[0])) {
-        const parts = data[0].map((part: any) => part?.[0] || '').filter(Boolean);
-        if (parts.length > 0) {
-          return parts.join('').trim();
+      const res = await fetch(url, { signal: controller.signal });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data) && Array.isArray(data[0])) {
+          const parts = data[0].map((part: any) => part?.[0] || '').filter(Boolean);
+          if (parts.length > 0) {
+            return parts.join('').trim();
+          }
         }
       }
+    } catch (err) {
+      console.warn('[translateApi] Client fallback translate error', err);
+    } finally {
+      clearTimeout(timeoutId);
     }
-  } catch (err) {
-    console.warn('[translateApi] Client fallback translate error', err);
-  } finally {
-    clearTimeout(timeoutId);
+
+    return '';
+  };
+
+  const firstPass = await requestGoogle(sourceLang);
+  const containsDevanagari = /[\u0900-\u097F]/.test(trimmed);
+  if (firstPass && (!containsDevanagari || !/[\u0900-\u097F]/.test(firstPass))) {
+    return firstPass;
   }
 
-  return trimmed;
+  if (containsDevanagari && sourceLang !== 'hi') {
+    const hindiPass = await requestGoogle('hi');
+    if (hindiPass) {
+      return hindiPass;
+    }
+  }
+
+  return firstPass || trimmed;
 }
 
 /**

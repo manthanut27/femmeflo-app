@@ -83,12 +83,18 @@ export function VoiceFeedbackTranslator({
 
   const recognizerRef = useRef<SpeechRecognizer | null>(null);
   const pulseAnim = useRef(new Animated.Value(1)).current;
+  const latestTranscriptRef = useRef('');
+  const hasProcessedTranscriptRef = useRef(false);
+  const stopProcessTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Initialize recognizer once
   useEffect(() => {
     recognizerRef.current = new SpeechRecognizer();
     return () => {
-      recognizerRef.current?.stop();
+      if (stopProcessTimerRef.current) {
+        clearTimeout(stopProcessTimerRef.current);
+      }
+      recognizerRef.current?.abort();
     };
   }, []);
 
@@ -131,6 +137,13 @@ export function VoiceFeedbackTranslator({
       return;
     }
 
+    if (stopProcessTimerRef.current) {
+      clearTimeout(stopProcessTimerRef.current);
+      stopProcessTimerRef.current = null;
+    }
+
+    latestTranscriptRef.current = '';
+    hasProcessedTranscriptRef.current = false;
     setIsListening(true);
     setTranscript('');
 
@@ -140,17 +153,36 @@ export function VoiceFeedbackTranslator({
           setIsListening(true);
         },
         onResult: (result) => {
+          latestTranscriptRef.current = result.transcript;
           setTranscript(result.transcript);
-          if (result.isFinal) {
+          if (result.isFinal && !hasProcessedTranscriptRef.current) {
+            hasProcessedTranscriptRef.current = true;
+            if (stopProcessTimerRef.current) {
+              clearTimeout(stopProcessTimerRef.current);
+              stopProcessTimerRef.current = null;
+            }
             handleProcessTranscript(result.transcript);
           }
         },
         onError: (err) => {
+          if (stopProcessTimerRef.current) {
+            clearTimeout(stopProcessTimerRef.current);
+            stopProcessTimerRef.current = null;
+          }
           setIsListening(false);
           setSpeechError(err);
         },
         onEnd: () => {
+          if (stopProcessTimerRef.current) {
+            clearTimeout(stopProcessTimerRef.current);
+            stopProcessTimerRef.current = null;
+          }
           setIsListening(false);
+          const pending = latestTranscriptRef.current.trim();
+          if (pending && !hasProcessedTranscriptRef.current) {
+            hasProcessedTranscriptRef.current = true;
+            handleProcessTranscript(pending);
+          }
         },
       },
       spokenLanguage
@@ -161,10 +193,19 @@ export function VoiceFeedbackTranslator({
   const handleStopListening = useCallback(() => {
     recognizerRef.current?.stop();
     setIsListening(false);
-    if (transcript.trim() && !isTranslating) {
-      handleProcessTranscript(transcript.trim());
+    if (stopProcessTimerRef.current) {
+      clearTimeout(stopProcessTimerRef.current);
     }
-  }, [transcript, isTranslating]);
+    // Wait briefly for Android onResults(isFinal: true) -> onEnd; fall back to latest interim transcript
+    stopProcessTimerRef.current = setTimeout(() => {
+      stopProcessTimerRef.current = null;
+      const pending = latestTranscriptRef.current.trim();
+      if (pending && !hasProcessedTranscriptRef.current && !isTranslating) {
+        hasProcessedTranscriptRef.current = true;
+        handleProcessTranscript(pending);
+      }
+    }, 650);
+  }, [isTranslating]);
 
   // Translate captured transcript (Hindi/Hinglish -> English)
   const handleProcessTranscript = async (rawText: string) => {

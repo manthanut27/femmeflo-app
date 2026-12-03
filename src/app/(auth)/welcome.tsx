@@ -65,9 +65,6 @@ export default function WelcomeLandingScreen() {
                 icon={<Ionicons name="log-in-outline" size={20} color="#FFFFFF" />}
                 style={styles.loginButton}
               />
-              <Text style={styles.loginHint}>
-                Sign in with your Field Seller, Area Manager, or Super Admin account
-              </Text>
             </View>
 
             {/* Bottom Corporate Brand Card: Masako Logo */}

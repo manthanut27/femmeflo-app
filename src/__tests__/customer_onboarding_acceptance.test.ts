@@ -9,6 +9,10 @@ import {
 } from '../utils/geoValidation.ts';
 import { draftStorage, type CustomerDraft } from '../utils/draftStorage.ts';
 import { validateCustomerEmail } from '../api/domainRules.ts';
+import {
+  findDuplicateCustomerMatch,
+  formatDuplicateCustomerMessage,
+} from '../utils/customerDuplicateCheck.ts';
 import type { BulkCustomerRow, CreateBulkCustomersPayload } from '../api/types.ts';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -628,5 +632,64 @@ describe('FemmeFlo Advanced Customer Onboarding Acceptance Suite', () => {
     assert.equal(isWithinIndiaBounds(sanitized.latitude, sanitized.longitude), true);
     assert.equal(sanitized.latitude, 19.2183);
     assert.equal(sanitized.longitude, 72.9781);
+  });
+
+  it('prevents duplicate shop creation on same coordinates (with different name/phone) or same phone, prompting Use Existing Shop', () => {
+    const existingList = [
+      {
+        id: 'cust-1',
+        shopName: 'Guru Krupa Store',
+        phone: '+919876543210',
+        categoryId: 'cat-1',
+        sellerId: 'seller-1',
+        state: 'Maharashtra',
+        district: 'Thane',
+        village: 'Diva',
+        latitude: 19.2183,
+        longitude: 72.9781,
+        active: true,
+        createdAt: new Date().toISOString(),
+      },
+    ];
+
+    // Different shopName + different phone at the SAME lat/lng -> must detect duplicate LOCATION
+    const locDup = findDuplicateCustomerMatch(existingList as any, {
+      phone: '+919111111111',
+      latitude: 19.2183,
+      longitude: 72.9781,
+    });
+    assert.ok(locDup, 'Must flag duplicate shop at identical lat/lng even with different name and phone');
+    assert.equal(locDup.reason, 'LOCATION');
+    assert.match(formatDuplicateCustomerMessage(locDup), /Guru Krupa Store/);
+    assert.match(formatDuplicateCustomerMessage(locDup), /use the existing shop/i);
+
+    // Normalized phone match (10 digits without +91) at different coordinates -> must detect duplicate PHONE
+    const phoneDup = findDuplicateCustomerMatch(existingList as any, {
+      phone: '9876543210',
+      latitude: 19.3000,
+      longitude: 73.1000,
+    });
+    assert.ok(phoneDup, 'Must flag duplicate shop sharing same 10-digit phone number');
+    assert.equal(phoneDup.reason, 'PHONE');
+
+    // Different phone & far away coordinates -> allowed
+    const distant = findDuplicateCustomerMatch(existingList as any, {
+      phone: '+919222222222',
+      latitude: 19.3000,
+      longitude: 73.1000,
+    });
+    assert.equal(distant, null);
+
+    // Ensure all onboarding entry points wire the duplicate check + Use Existing Shop
+    for (const file of [
+      'src/app/(seller)/customers/new.tsx',
+      'src/app/(manager)/customers/new.tsx',
+      'src/app/(admin)/customers/new.tsx',
+      'src/app/(seller)/attendance/index.tsx',
+    ]) {
+      const code = fs.readFileSync(path.join(process.cwd(), file), 'utf-8');
+      assert.match(code, /findDuplicateCustomerMatch/, `${file} must run findDuplicateCustomerMatch`);
+      assert.match(code, /Use Existing Shop/, `${file} must offer Use Existing Shop action`);
+    }
   });
 });

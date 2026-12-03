@@ -52,6 +52,10 @@ import { useAuth } from '@/context/AuthContext';
 import { useDashboardBackHandler } from '@/hooks/useDashboardBackHandler';
 import { useRealtimeSync } from '@/hooks/useRealtimeSync';
 import { useShopLocationAddress } from '@/hooks/useShopLocationAddress';
+import {
+  findDuplicateCustomerMatch,
+  formatDuplicateCustomerMessage,
+} from '@/utils/customerDuplicateCheck';
 import { normalizeCustomerItem } from '@/utils/customerSanitizer';
 import {
   buildShiftWaypoints,
@@ -783,6 +787,35 @@ export function SellerAttendanceView({
       // Strictly resolve according to mode: CURRENT uses GPS; MANUAL forward-geocodes manual address/PIN (never falls back to unrelated GPS!)
       const resolvedCoords = await quickShopLoc.resolveCoordinatesForSubmit();
       const hasResolvedCoords = resolvedCoords.latitude != null && resolvedCoords.longitude != null;
+
+      // Prevent duplicate shop creation at same phone OR same GPS coordinates / location
+      const dupMatch = findDuplicateCustomerMatch(customers, {
+        phone: `+91${cleanPhone}`,
+        latitude: resolvedCoords.latitude,
+        longitude: resolvedCoords.longitude,
+      });
+      if (dupMatch) {
+        const dupMsg = formatDuplicateCustomerMessage(dupMatch);
+        setNewShopFeedback({ type: 'error', title: 'Shop Already Exists', message: dupMsg });
+        Alert.alert('Shop Already Exists', dupMsg, [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Use Existing Shop',
+            onPress: () => {
+              if (quickShopTarget === 'CHECKIN') {
+                setSelectedCustomerId(dupMatch.customer.id);
+                setCheckInCustomShopName('');
+                setCheckInCustomerSearch('');
+              } else {
+                setCheckoutCustomerId(dupMatch.customer.id);
+                saveCurrentCheckoutDraft({ selectedCustomerId: dupMatch.customer.id });
+              }
+              closeQuickAddShopModal();
+            },
+          },
+        ]);
+        return;
+      }
 
       const res = await sellerApi.createCustomer({
         shopName: newShopName.trim(),

@@ -20,6 +20,10 @@ import {
 } from '@/constants/theme';
 import { compressImage, DEFAULT_IMAGE_PICKER_OPTIONS } from '@/utils/imageUtils';
 import {
+  findDuplicateCustomerMatch,
+  formatDuplicateCustomerMessage,
+} from '@/utils/customerDuplicateCheck';
+import {
   acquireGpsCoordinates,
   isWithinIndiaBounds,
   sanitizeIndiaCoordinates,
@@ -486,6 +490,27 @@ export default function AdminAddCustomerScreen() {
 
     try {
       const coords = sanitizeIndiaCoordinates(latitude, longitude);
+      const knownCustomersRes = await adminApi.listCustomers({ page: 1, pageSize: 100 }).catch(() => null);
+      const dupMatch = knownCustomersRes?.items
+        ? findDuplicateCustomerMatch(knownCustomersRes.items, {
+            phone: phone.trim(),
+            latitude: coords.latitude,
+            longitude: coords.longitude,
+          })
+        : null;
+      if (dupMatch) {
+        const dupMsg = formatDuplicateCustomerMessage(dupMatch);
+        setFeedback({ type: 'error', title: 'Shop Already Exists', message: dupMsg });
+        Alert.alert('Shop Already Exists', dupMsg, [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Use Existing Shop',
+            onPress: () => router.replace('/(admin)/customers' as any),
+          },
+        ]);
+        return;
+      }
+
       const res = await adminApi.createCustomer({
         shopName: shopName.trim(),
         ownerName: ownerName.trim(),
