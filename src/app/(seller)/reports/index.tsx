@@ -13,12 +13,11 @@ import {
   View,
 } from 'react-native';
 import { sellerApi } from '@/api/seller';
-import type { SellerReportDailyRecord, SellerReportData, SellerReportPreset, Shift } from '@/api/types';
+import type { SellerReportData, SellerReportPreset, Shift } from '@/api/types';
 import { AttendanceLogSection } from '@/components/attendance/AttendanceLogSection';
 import { AttendanceFilterButton } from '@/components/common/AttendanceFilterModal';
 import { DateRangeFilterModal } from '@/components/common/DateRangeFilterModal';
 import { TargetProgressStrip } from '@/components/incentives/TargetProgressStrip';
-import { Badge } from '@/components/ui/Badge';
 import { Card } from '@/components/ui/Card';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Header } from '@/components/ui/Header';
@@ -34,12 +33,13 @@ import {
 } from '@/constants/theme';
 import { useAuth } from '@/context/AuthContext';
 import { useDashboardBackHandler } from '@/hooks/useDashboardBackHandler';
-import { formatCurrencyINR, formatDateIST, formatTimeIST, getISTDateKey } from '@/utils/dateUtils';
+import { useRealtimeSync } from '@/hooks/useRealtimeSync';
+import { formatCurrencyINR, getISTDateKey } from '@/utils/dateUtils';
 import {
   formatReportDuration,
-  formatShortDateKey,
   getSellerReportDateRange,
 } from '@/utils/reportFilterUtils';
+import { computeAttendanceKpiMetrics } from '@/utils/shiftFilterUtils';
 
 export default function SellerReportsScreen() {
   const router = useRouter();
@@ -56,7 +56,6 @@ export default function SellerReportsScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [expandedDates, setExpandedDates] = useState<Record<string, boolean>>({});
 
   const activeRange = useMemo(
     () =>
@@ -102,15 +101,6 @@ export default function SellerReportsScreen() {
           }
         }
         setAttendanceShifts(mergedShifts);
-        setExpandedDates((prev) => {
-          if (res.dailyRecords.length === 1) {
-            return { ...prev, [res.dailyRecords[0].date]: true };
-          }
-          if (Object.keys(prev).length === 0 && res.dailyRecords.length > 0) {
-            return { [res.dailyRecords[0].date]: true };
-          }
-          return prev;
-        });
       } catch (err: any) {
         setError(err?.message || 'Unable to load activity report right now.');
       } finally {
@@ -131,40 +121,24 @@ export default function SellerReportsScreen() {
     }, [loadReport])
   );
 
-  function toggleDayExpanded(dateKey: string) {
-    setExpandedDates((prev) => ({
-      ...prev,
-      [dateKey]: !prev[dateKey],
-    }));
-  }
+  useRealtimeSync(['SHIFT_UPDATE', 'SALE_STATUS_UPDATE', 'APPROVAL_UPDATE'], () => {
+    loadReport(true);
+  });
 
-  function toggleExpandAll(days: SellerReportDailyRecord[]) {
-    if (days.length === 0) return;
-    const allOpen = days.every((d) => expandedDates[d.date]);
-    const next: Record<string, boolean> = {};
-    for (const d of days) {
-      next[d.date] = !allOpen;
-    }
-    setExpandedDates(next);
-  }
+  const liveDutyMetrics = useMemo(
+    () => computeAttendanceKpiMetrics(attendanceShifts, undefined, true),
+    [attendanceShifts]
+  );
 
   async function handleShareSummary() {
     if (!report) return;
     const s = report.summary;
     const lines = [
       `FemmeFlo Seller Activity Report (${activeRange.label}: ${activeRange.subtitle})`,
-      `Shops Visited: ${s.shopsVisited} (${s.salesDoneVisits} converted, ${s.conversionRatePercent}%)`,
-      `Travel: ${s.totalDistanceKm} km • ${formatReportDuration(s.totalDurationSeconds)} (${s.shiftsCount} shifts)`,
+      `Shops Visited: ${liveDutyMetrics.shopsVisited} (${liveDutyMetrics.salesDoneVisits} converted)`,
+      `Travel: ${liveDutyMetrics.totalDistanceKm.toFixed(1)} km • ${liveDutyMetrics.totalTimeLabel} (${liveDutyMetrics.totalShifts} shifts)`,
       `Sales: ${formatCurrencyINR(s.totalSalesPaise)} (${s.totalPacketsSold} pkts, ${s.confirmedOrdersCount} orders)`,
       `Period Incentive Earned: ${formatCurrencyINR(s.netIncentivePaise)} (Base ${formatCurrencyINR(s.baseCommissionPaise)} + Bonus ${formatCurrencyINR(s.additionsPaise)})`,
-      '',
-      'Daily Breakdown:',
-      ...report.dailyRecords
-        .slice(0, 14)
-        .map(
-          (d) =>
-            `${formatShortDateKey(d.date)}: ${d.shopsVisited} shops | ${d.travelKm} km | ${d.packetsSold} pkts | ${formatCurrencyINR(d.salesPaise)} | Earned ${formatCurrencyINR(d.netIncentivePaise)}`
-        ),
     ];
     const message = lines.join('\n');
     try {
@@ -182,9 +156,10 @@ export default function SellerReportsScreen() {
 
   const summary = report?.summary;
   const overview = report?.incentiveOverview;
-  const dailyRecords = report?.dailyRecords || [];
-  const allDaysExpanded =
-    dailyRecords.length > 0 && dailyRecords.every((d) => Boolean(expandedDates[d.date]));
+  const liveConversionPercent =
+    liveDutyMetrics.shopsVisited > 0
+      ? Math.round((liveDutyMetrics.salesDoneVisits / liveDutyMetrics.shopsVisited) * 100)
+      : 0;
 
   return (
     <View style={styles.container}>
@@ -273,10 +248,9 @@ export default function SellerReportsScreen() {
                   <Ionicons name="storefront-outline" size={18} color={BrandColors.pink.primary} />
                 </View>
                 <Text style={styles.kpiLabel}>Shops Visited</Text>
-                <Text style={styles.kpiValue}>{summary?.shopsVisited ?? 0}</Text>
+                <Text style={styles.kpiValue}>{liveDutyMetrics.shopsVisited}</Text>
                 <Text style={styles.kpiSub}>
-                  {summary?.uniqueShopsVisited ?? 0} unique • {summary?.salesDoneVisits ?? 0} sold (
-                  {summary?.conversionRatePercent ?? 0}%)
+                  {liveDutyMetrics.salesDoneVisits} sold ({liveConversionPercent}%)
                 </Text>
               </Card>
 
@@ -285,10 +259,10 @@ export default function SellerReportsScreen() {
                   <Ionicons name="navigate-outline" size={18} color={Colors.light.info} />
                 </View>
                 <Text style={styles.kpiLabel}>Travel & Duty</Text>
-                <Text style={styles.kpiValue}>{summary?.totalDistanceKm ?? 0} km</Text>
+                <Text style={styles.kpiValue}>{liveDutyMetrics.totalDistanceKm.toFixed(1)} km</Text>
                 <Text style={styles.kpiSub}>
-                  {formatReportDuration(summary?.totalDurationSeconds ?? 0)} •{' '}
-                  {summary?.shiftsCount ?? 0} shifts
+                  {liveDutyMetrics.totalTimeLabel} • {liveDutyMetrics.totalShifts}{' '}
+                  {liveDutyMetrics.totalShifts === 1 ? 'shift' : 'shifts'}
                 </Text>
               </Card>
 
@@ -435,227 +409,6 @@ export default function SellerReportsScreen() {
                 </View>
               ) : null}
             </Card>
-
-            {/* Daily Record Section */}
-            <View style={styles.sectionHeaderRow}>
-              <Text style={styles.sectionTitle}>
-                DAILY RECORD ({dailyRecords.length}{' '}
-                {dailyRecords.length === 1 ? 'DAY' : 'DAYS'})
-              </Text>
-              {dailyRecords.length > 1 ? (
-                <TouchableOpacity
-                  onPress={() => toggleExpandAll(dailyRecords)}
-                  hitSlop={HitSlop.sm}
-                >
-                  <Text style={styles.viewLedgerLink}>
-                    {allDaysExpanded ? 'Collapse All' : 'Expand All'}
-                  </Text>
-                </TouchableOpacity>
-              ) : null}
-            </View>
-
-            {dailyRecords.length === 0 ? (
-              <EmptyState
-                icon="calendar-clear-outline"
-                title="No Daily Records Found"
-                description={`No shifts, shop visits, or sales found for ${activeRange.label.toLowerCase()} (${activeRange.subtitle}).`}
-                actionTitle="View All Time"
-                onAction={() => {
-                  setPreset('all');
-                  setCustomFromDateKey(undefined);
-                  setCustomToDateKey(undefined);
-                }}
-              />
-            ) : (
-              dailyRecords.map((day) => {
-                const isExpanded = Boolean(expandedDates[day.date]);
-                const dateLabel = formatDateIST(`${day.date}T00:00:00.000+05:30`, 'medium');
-
-                return (
-                  <Card key={day.date} style={styles.dayCard}>
-                    <Pressable
-                      onPress={() => toggleDayExpanded(day.date)}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Toggle daily details for ${dateLabel}`}
-                    >
-                      <View style={styles.dayHeaderRow}>
-                        <View style={styles.dayTitleGroup}>
-                          <Text style={styles.dayDateText}>{dateLabel}</Text>
-                          {day.activeShiftsCount > 0 ? (
-                            <Badge label="On Duty" variant="success" size="sm" />
-                          ) : null}
-                        </View>
-                        <View style={styles.dayHeaderRight}>
-                          <Text style={styles.dayNetEarnText}>
-                            {formatCurrencyINR(day.netIncentivePaise)} earned
-                          </Text>
-                          <Ionicons
-                            name={isExpanded ? 'chevron-up' : 'chevron-down'}
-                            size={18}
-                            color={Colors.light.textMuted}
-                          />
-                        </View>
-                      </View>
-
-                      <View style={styles.dayStatsRow}>
-                        <View style={styles.dayStatCell}>
-                          <Text style={styles.dayStatLabel}>Shops</Text>
-                          <Text style={styles.dayStatValue}>{day.shopsVisited}</Text>
-                          <Text style={styles.dayStatSub}>{day.salesDoneVisits} sold</Text>
-                        </View>
-                        <View style={styles.dayStatCell}>
-                          <Text style={styles.dayStatLabel}>Travel</Text>
-                          <Text style={styles.dayStatValue}>{day.travelKm} km</Text>
-                          <Text style={styles.dayStatSub}>
-                            {formatReportDuration(day.durationSeconds)}
-                          </Text>
-                        </View>
-                        <View style={styles.dayStatCell}>
-                          <Text style={styles.dayStatLabel}>Sales</Text>
-                          <Text style={[styles.dayStatValue, { color: BrandColors.green.primary }]}>
-                            {formatCurrencyINR(day.salesPaise)}
-                          </Text>
-                          <Text style={styles.dayStatSub}>
-                            {day.packetsSold} pkts • {day.confirmedOrdersCount} ord
-                          </Text>
-                        </View>
-                        <View style={styles.dayStatCell}>
-                          <Text style={styles.dayStatLabel}>Incentive</Text>
-                          <Text style={[styles.dayStatValue, { color: BrandColors.pink.primary }]}>
-                            {formatCurrencyINR(day.netIncentivePaise)}
-                          </Text>
-                          <Text style={styles.dayStatSub}>
-                            {day.additionsPaise > 0
-                              ? `+${formatCurrencyINR(day.additionsPaise)} bonus`
-                              : 'commission'}
-                          </Text>
-                        </View>
-                      </View>
-                    </Pressable>
-
-                    {isExpanded ? (
-                      <View style={styles.dayDetailsWrap}>
-                        {/* Shop Visits */}
-                        <View style={styles.detailSubBlock}>
-                          <Text style={styles.detailSubTitle}>
-                            Shop Visits ({day.visits.length})
-                          </Text>
-                          {day.visits.length === 0 ? (
-                            <Text style={styles.detailEmptyText}>
-                              No shift check-ins logged on this date.
-                            </Text>
-                          ) : (
-                            day.visits.map((v) => (
-                              <View key={v.id} style={styles.detailItemRow}>
-                                <View style={styles.detailItemLeft}>
-                                  <Text style={styles.detailItemTitle} numberOfLines={1}>
-                                    {v.shopName}
-                                  </Text>
-                                  <Text style={styles.detailItemSub}>
-                                    In {formatTimeIST(v.checkInTime)}
-                                    {v.checkOutTime
-                                      ? ` → Out ${formatTimeIST(v.checkOutTime)}`
-                                      : ' • Active check-in'}
-                                    {v.durationMins != null
-                                      ? ` (${Math.round(v.durationMins)}m)`
-                                      : ''}
-                                  </Text>
-                                  {v.notes ? (
-                                    <Text style={styles.detailItemNotes} numberOfLines={2}>
-                                      {v.notes}
-                                    </Text>
-                                  ) : null}
-                                </View>
-                                <Badge
-                                  label={v.saleDone ? 'Sale Done' : 'Visited'}
-                                  variant={v.saleDone ? 'success' : 'neutral'}
-                                  size="sm"
-                                />
-                              </View>
-                            ))
-                          )}
-                        </View>
-
-                        {/* Sales Orders */}
-                        <View style={styles.detailSubBlock}>
-                          <Text style={styles.detailSubTitle}>
-                            Orders ({day.sales.length})
-                          </Text>
-                          {day.sales.length === 0 ? (
-                            <Text style={styles.detailEmptyText}>
-                              No orders billed on this date.
-                            </Text>
-                          ) : (
-                            day.sales.map((order) => (
-                              <Pressable
-                                key={order.id}
-                                onPress={() =>
-                                  router.push(`/(seller)/sales/${order.id}` as any)
-                                }
-                                style={({ pressed }) => [
-                                  styles.detailItemRow,
-                                  pressed && { opacity: 0.7 },
-                                ]}
-                              >
-                                <View style={styles.detailItemLeft}>
-                                  <Text style={styles.detailItemTitle} numberOfLines={1}>
-                                    {order.shopName}
-                                  </Text>
-                                  <Text style={styles.detailItemSub}>
-                                    {formatTimeIST(order.createdAt)} • {order.quantity} pkts •{' '}
-                                    {order.paymentMode}
-                                  </Text>
-                                </View>
-                                <View style={styles.orderRightCol}>
-                                  <Text style={styles.orderAmountText}>
-                                    {formatCurrencyINR(order.totalPaise)}
-                                  </Text>
-                                  <Text style={styles.orderIncentiveText}>
-                                    {order.status === 'CONFIRMED' || order.status === 'COMPLETED'
-                                      ? `+${formatCurrencyINR(order.incentivePaise)} inc`
-                                      : order.status === 'PENDING_APPROVAL'
-                                        ? 'Pending'
-                                        : 'Rejected'}
-                                  </Text>
-                                </View>
-                              </Pressable>
-                            ))
-                          )}
-                        </View>
-
-                        {/* Day Adjustments / Bonuses */}
-                        {day.adjustments.length > 0 ? (
-                          <View style={styles.detailSubBlock}>
-                            <Text style={styles.detailSubTitle}>Bonuses & Adjustments</Text>
-                            {day.adjustments.map((adj) => (
-                              <View key={adj.id} style={styles.detailItemRow}>
-                                <View style={styles.detailItemLeft}>
-                                  <Text style={styles.detailItemTitle}>{adj.reason}</Text>
-                                </View>
-                                <Text
-                                  style={[
-                                    styles.orderAmountText,
-                                    {
-                                      color:
-                                        adj.type === 'ADD'
-                                          ? BrandColors.green.primary
-                                          : Colors.light.danger,
-                                    },
-                                  ]}
-                                >
-                                  {adj.type === 'ADD' ? '+' : '-'}
-                                  {formatCurrencyINR(adj.amountPaise)}
-                                </Text>
-                              </View>
-                            ))}
-                          </View>
-                        ) : null}
-                      </View>
-                    ) : null}
-                  </Card>
-                );
-              })
-            )}
 
             {/* Attendance Log moved from Today's Duty */}
             <AttendanceLogSection
