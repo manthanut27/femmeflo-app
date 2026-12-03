@@ -20,10 +20,6 @@ import { categoriesApi } from '@/api/categories';
 import { validateCustomerEmail } from '@/api/domainRules';
 import { sellerApi } from '@/api/seller';
 import type { CategoryItem, CustomerItem, PaymentMode, ProductItem, ProductStockItem, Shift, ShiftSummary, ShiftVisit } from '@/api/types';
-import {
-  AttendanceFilterButton,
-  AttendanceFilterModal,
-} from '@/components/common/AttendanceFilterModal';
 import { FaceVerificationModal, type FaceVerificationResult } from '@/components/common/FaceVerificationModal';
 import { ShiftAuthVerificationModal, type ShiftAuthResult } from '@/components/common/ShiftAuthVerificationModal';
 import { VerifiedLocationCard } from '@/components/common/VerifiedLocationCard';
@@ -130,10 +126,9 @@ export function SellerAttendanceView({
   const [currentShift, setCurrentShift] = useState<Shift | null>(null);
   const [pastShifts, setPastShifts] = useState<Shift[]>([]);
   const [historyServerSummary, setHistoryServerSummary] = useState<ShiftSummary | null>(null);
-  const [shiftFilter, setShiftFilter] = useState<ShiftFilterState>({ preset: 'today' });
+  const [shiftFilter] = useState<ShiftFilterState>({ preset: 'today' });
   const shiftFilterRef = useRef<ShiftFilterState>(shiftFilter);
   shiftFilterRef.current = shiftFilter;
-  const [filterModalVisible, setFilterModalVisible] = useState(false);
   const [customers, setCustomers] = useState<CustomerItem[]>([]);
   const [products, setProducts] = useState<ProductItem[]>([]);
   const [categories, setCategories] = useState<CategoryItem[]>([]);
@@ -1559,20 +1554,14 @@ export function SellerAttendanceView({
             )}
           </Card>
 
-          {/* 2. Filtered Attendance Summary KPIs */}
+          {/* 2. Today's Duty Summary KPIs */}
           <View style={styles.kpiSectionHeaderRow}>
             <View style={{ flex: 1 }}>
-              <Text style={styles.kpiSectionTitle}>Duty KPIs · {dateRangeInfo.label}</Text>
+              <Text style={styles.kpiSectionTitle}>Duty Summary</Text>
               <Text style={styles.kpiSectionSub}>
                 Shops visited, distance & total time
               </Text>
             </View>
-            <AttendanceFilterButton
-              onPress={() => setFilterModalVisible(true)}
-              hasActiveFilter={shiftFilter.preset !== 'today'}
-              accentColor={BrandColors.pink.primary}
-              accessibilityLabel="Filter attendance KPI and log"
-            />
           </View>
 
           <View style={styles.statsGrid}>
@@ -1614,7 +1603,7 @@ export function SellerAttendanceView({
               </View>
               <View style={styles.statCol}>
                 <StatCard
-                  title="Completed"
+                  title="Total Shifts"
                   value={`${overallMetrics.completedDays} / ${overallMetrics.totalDays}`}
                   subtitle={`${overallMetrics.activeShifts} active`}
                   icon="checkmark-circle-outline"
@@ -2604,16 +2593,6 @@ export function SellerAttendanceView({
           onDoneAfterSave={() => closeQuickAddShopModal()}
         />
       </Modal>
-
-      {/* 7. Attendance KPI & History Date Filter Modal */}
-      <AttendanceFilterModal
-        visible={filterModalVisible}
-        value={shiftFilter}
-        onApply={setShiftFilter}
-        onClose={() => setFilterModalVisible(false)}
-        accentColor={BrandColors.pink.primary}
-        defaultPreset="today"
-      />
     </View>
   );
 }

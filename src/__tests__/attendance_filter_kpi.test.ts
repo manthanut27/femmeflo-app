@@ -139,7 +139,6 @@ describe('Attendance / Duty Shift Filter, Calendar Picker & KPI Metrics Suite', 
     for (const [name, code] of [
       ['Admin shifts', adminCode],
       ['Manager shifts', managerCode],
-      ['Seller attendance', sellerAttendanceCode],
       ['Seller profile shifts', sellerProfileShiftsCode],
     ]) {
       assert.ok(code.includes('<AttendanceFilterButton'), `${name} must use AttendanceFilterButton`);
@@ -147,5 +146,10 @@ describe('Attendance / Duty Shift Filter, Calendar Picker & KPI Metrics Suite', 
       assert.ok(code.includes('computeAttendanceKpiMetrics'), `${name} must compute filtered KPI metrics`);
       assert.ok(code.includes('Total Time'), `${name} must render Total Time KPI`);
     }
+
+    assert.ok(sellerAttendanceCode.includes('Duty Summary'), 'Seller attendance must render Duty Summary heading');
+    assert.ok(sellerAttendanceCode.includes('Total Shifts'), 'Seller attendance must render Total Shifts card');
+    assert.ok(sellerAttendanceCode.includes('Total Time'), 'Seller attendance must render Total Time KPI');
+    assert.ok(sellerAttendanceCode.includes('computeAttendanceKpiMetrics'), 'Seller attendance must compute KPI metrics');
   });
 });
