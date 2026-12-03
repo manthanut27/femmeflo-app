@@ -1,13 +1,11 @@
 import { Tabs, useRouter } from 'expo-router';
-import React, { useEffect, useRef } from 'react';
-import { ActivityIndicator, AppState, Platform, StyleSheet, View } from 'react-native';
+import React, { useEffect } from 'react';
+import { ActivityIndicator, Platform, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { sellerApi } from '@/api/seller';
 import { AutoHideBottomTabBar } from '@/components/navigation/AutoHideBottomTabBar';
 import { TabBarIcon } from '@/components/ui/TabBarIcon';
 import { BrandColors, Colors, Shadows } from '@/constants/theme';
 import { useAuth } from '@/context/AuthContext';
-import { draftStorage } from '@/utils/draftStorage';
 import { useResponsiveLayout } from '@/utils/responsive';
 
 export default function SellerTabsLayout() {
@@ -25,12 +23,10 @@ export default function SellerTabsLayout() {
 
   const effectiveRole = role ?? user?.role ?? null;
   const isAllowedSeller = effectiveRole === 'SELLER';
-  const hasCheckedInitialDutyRef = useRef(false);
 
   useEffect(() => {
     if (isLoading || state === 'INITIALIZING') return;
     if (!user) {
-      hasCheckedInitialDutyRef.current = false;
       router.replace('/(auth)/login' as any);
     } else if (!isAllowedSeller) {
       if (effectiveRole === 'SUPER_ADMIN') {
@@ -42,60 +38,6 @@ export default function SellerTabsLayout() {
       }
     }
   }, [user, state, isLoading, router, isAllowedSeller, effectiveRole]);
-
-  // On app launch OR when returning from background (e.g. WhatsApp -> back to app),
-  // open Today's Duty by default when a duty shift is active; otherwise keep Home default.
-  useEffect(() => {
-    if (isLoading || state === 'INITIALIZING' || !user?.id || !isAllowedSeller) return;
-
-    let cancelled = false;
-    const isShiftRunning = (s: any) =>
-      Boolean(s && s.startTime && !s.endTime && s.status !== 'COMPLETED' && s.status !== 'CANCELLED');
-
-    const checkAndOpenTodayDuty = async () => {
-      let redirected = false;
-      const cached = await draftStorage.getActiveShift(user.id).catch(() => null);
-      if (!cancelled && isShiftRunning(cached)) {
-        redirected = true;
-        router.replace('/(seller)/attendance' as any);
-      }
-
-      try {
-        const res = await sellerApi.getCurrentShift();
-        const serverShift = (res as any)?.shift ?? (res as any)?.data?.shift ?? null;
-        if (cancelled) return;
-        if (isShiftRunning(serverShift)) {
-          await draftStorage.saveActiveShift(user.id, serverShift).catch(() => {});
-          if (!redirected) {
-            router.replace('/(seller)/attendance' as any);
-          }
-        } else if (serverShift === null) {
-          await draftStorage.clearActiveShift(user.id).catch(() => {});
-        }
-      } catch {
-        // Keep local draft check result when offline
-      }
-    };
-
-    if (!hasCheckedInitialDutyRef.current) {
-      hasCheckedInitialDutyRef.current = true;
-      checkAndOpenTodayDuty();
-    }
-
-    let lastAppState = AppState.currentState;
-    const subscription = AppState.addEventListener('change', (nextState) => {
-      const wasBackground = lastAppState === 'background' || lastAppState === 'inactive';
-      lastAppState = nextState;
-      if (wasBackground && nextState === 'active') {
-        checkAndOpenTodayDuty();
-      }
-    });
-
-    return () => {
-      cancelled = true;
-      subscription.remove();
-    };
-  }, [isLoading, state, user?.id, isAllowedSeller, router]);
 
   if (isLoading || state === 'INITIALIZING' || !user || !isAllowedSeller) {
     return (
