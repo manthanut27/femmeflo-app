@@ -90,6 +90,19 @@ describe('Shift Check-in/out, GPS Accuracy & Route Distance Suite', () => {
     assert.equal(summary.formattedAtShops, '1m 08s');
     assert.equal(summary.formattedTravel, '1m 52s');
     assert.ok(!summary.formattedTravel.includes('0.86000000'));
+
+    // Guards against corrupted/teleport GPS totalDistanceKm (e.g. 1911.3 km on a short shift)
+    const sanitized = computeShiftTimingSummary({
+      startTime: '2026-12-03T10:00:00.000Z',
+      endTime: '2026-12-03T11:59:00.000Z',
+      startLatitude: 19.1197,
+      startLongitude: 73.0169,
+      endLatitude: 19.1201,
+      endLongitude: 73.0172,
+      totalDistanceKm: 1911.3,
+      visits: [],
+    });
+    assert.equal(sanitized.distanceKm, 0);
   });
 
   it('rejects pitch-black night mode and blank frames in validateCapturedFaceFrame', () => {

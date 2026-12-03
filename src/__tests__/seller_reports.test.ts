@@ -227,7 +227,8 @@ describe('Seller Activity Report Filters, Fallback Composition & UI Contracts', 
     assert.match(reportScreen, /useDashboardBackHandler\(['"]\/\(seller\)['"]\)/);
     assert.match(reportScreen, /OVERALL SUMMARY/);
     assert.match(reportScreen, /INCENTIVE & TARGET/);
-    assert.match(reportScreen, /DAILY RECORD/);
+    assert.match(reportScreen, /AttendanceLogSection/);
+    assert.doesNotMatch(reportScreen, /DAILY RECORD/);
     assert.match(reportScreen, /AttendanceFilterButton/);
     assert.match(reportScreen, /DateRangeFilterModal/);
     assert.doesNotMatch(reportScreen, /filterPillsScroll/);

@@ -126,6 +126,15 @@ export interface RouteCoordinate {
 
 const GPS_STATIONARY_DEADBAND_KM = 0.06; // 60m indoor/stationary GPS drift threshold (matches backend)
 const ROAD_WINDING_MULTIPLIER = 1.25;
+const MAX_PLAUSIBLE_LEG_KM = 250; // Guard against bad/teleport GPS jumps (e.g. emulator or 0,0 fallback)
+const MAX_PLAUSIBLE_SHIFT_KM = 500;
+
+function isValidFieldCoordinate(lat: number, lng: number): boolean {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;
+  if (lat === 0 && lng === 0) return false;
+  // FemmeFlo operates in India (6°N–38°N, 68°E–98°E); reject out-of-region / simulator default coords
+  return lat >= 6 && lat <= 38 && lng >= 68 && lng <= 98;
+}
 
 /**
  * Formats an integer second count into clean, unambiguous human-readable text
@@ -246,14 +255,23 @@ export function computeShiftTimingSummary(shift?: {
   }, 0);
 
   const atShopsSeconds = Math.min(totalSeconds, rawShopSeconds);
+  const waypointKm = calculateWaypointRouteKm(buildShiftWaypoints({ ...shift, visits }));
   const storedOrOdom = computeShiftTravelDistance(shift);
-  const waypointKm =
-    storedOrOdom.distanceKm > 0
-      ? storedOrOdom.distanceKm
-      : !shift.endTime
-      ? calculateWaypointRouteKm(buildShiftWaypoints({ ...shift, visits }))
-      : 0;
-  const distanceKm = Math.round(waypointKm * 10) / 10;
+  const storedKm = storedOrOdom.distanceKm;
+  // Guard against corrupted/huge historical server totalDistanceKm (e.g., 1911.3 km from bad GPS hop)
+  const isStoredKmAnomalous =
+    storedOrOdom.source === 'gps' &&
+    storedKm > 0 &&
+    (storedKm > MAX_PLAUSIBLE_SHIFT_KM ||
+      (totalSeconds > 0 && storedKm > Math.max(25, (totalSeconds / 3600) * 120)) ||
+      (waypointKm > 0 && storedKm > Math.max(waypointKm * 4, 50)));
+
+  const resolvedKm = isStoredKmAnomalous
+    ? waypointKm
+    : storedKm > 0
+      ? storedKm
+      : waypointKm;
+  const distanceKm = Math.round(resolvedKm * 10) / 10;
 
   const travelSeconds =
     distanceKm === 0 && visits.length === 0 ? 0 : Math.max(0, totalSeconds - atShopsSeconds);
@@ -287,24 +305,28 @@ export function calculateHaversineKm(a: RouteCoordinate, b: RouteCoordinate): nu
  * Estimates road distance in km for a single route leg, returning 0 inside the 60m stationary band.
  */
 export function calculateLegDistanceKm(a: RouteCoordinate, b: RouteCoordinate): number {
+  if (!isValidFieldCoordinate(a.lat, a.lng) || !isValidFieldCoordinate(b.lat, b.lng)) return 0;
   const straight = calculateHaversineKm(a, b);
-  if (straight < GPS_STATIONARY_DEADBAND_KM) return 0;
+  if (straight < GPS_STATIONARY_DEADBAND_KM || straight > MAX_PLAUSIBLE_LEG_KM) return 0;
   return Math.round(straight * ROAD_WINDING_MULTIPLIER * 10) / 10;
 }
 
 /**
  * Computes estimated road distance across ordered shift waypoints
- * (start -> store visits -> current/end), ignoring stationary jitter under 60m.
+ * (start -> store visits -> current/end), ignoring stationary jitter under 60m
+ * and impossible GPS teleport jumps (> 250 km).
  */
 export function calculateWaypointRouteKm(waypoints: RouteCoordinate[]): number {
   if (!Array.isArray(waypoints) || waypoints.length < 2) return 0;
+  const valid = waypoints.filter((w) => isValidFieldCoordinate(w.lat, w.lng));
+  if (valid.length < 2) return 0;
   let total = 0;
-  let lastAnchored = waypoints[0];
-  for (let i = 1; i < waypoints.length; i++) {
-    const straight = calculateHaversineKm(lastAnchored, waypoints[i]);
-    if (straight >= GPS_STATIONARY_DEADBAND_KM) {
+  let lastAnchored = valid[0];
+  for (let i = 1; i < valid.length; i++) {
+    const straight = calculateHaversineKm(lastAnchored, valid[i]);
+    if (straight >= GPS_STATIONARY_DEADBAND_KM && straight <= MAX_PLAUSIBLE_LEG_KM) {
       total += straight * ROAD_WINDING_MULTIPLIER;
-      lastAnchored = waypoints[i];
+      lastAnchored = valid[i];
     }
   }
   return Math.round(total * 10) / 10;
@@ -338,7 +360,7 @@ export function buildShiftWaypoints(
 
   const sLat = Number(shift.startLatitude);
   const sLng = Number(shift.startLongitude);
-  if (Number.isFinite(sLat) && Number.isFinite(sLng) && sLat !== 0 && sLng !== 0) {
+  if (isValidFieldCoordinate(sLat, sLng)) {
     waypoints.push({ lat: sLat, lng: sLng });
   }
 
@@ -347,17 +369,17 @@ export function buildShiftWaypoints(
     const rawLng = v.longitude ?? v.customer?.longitude;
     const vLat = Number(rawLat);
     const vLng = Number(rawLng);
-    if (rawLat != null && rawLng != null && Number.isFinite(vLat) && Number.isFinite(vLng) && vLat !== 0 && vLng !== 0) {
+    if (rawLat != null && rawLng != null && isValidFieldCoordinate(vLat, vLng)) {
       waypoints.push({ lat: vLat, lng: vLng });
     }
   }
 
-  if (currentCoords && Number.isFinite(currentCoords.latitude) && Number.isFinite(currentCoords.longitude)) {
+  if (currentCoords && isValidFieldCoordinate(currentCoords.latitude, currentCoords.longitude)) {
     waypoints.push({ lat: currentCoords.latitude, lng: currentCoords.longitude });
   } else {
     const eLat = Number(shift.endLatitude);
     const eLng = Number(shift.endLongitude);
-    if (Number.isFinite(eLat) && Number.isFinite(eLng) && eLat !== 0 && eLng !== 0) {
+    if (isValidFieldCoordinate(eLat, eLng)) {
       waypoints.push({ lat: eLat, lng: eLng });
     }
   }
