@@ -93,7 +93,7 @@ export default function SellerTabsLayout() {
       <Tabs.Screen
         name="attendance/index"
         options={{
-          title: 'Attendance',
+          title: "Today's Duty",
           tabBarIcon: ({ color, focused }) => (
             <TabBarIcon
               name="calendar-outline"

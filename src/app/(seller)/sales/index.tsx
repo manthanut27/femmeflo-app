@@ -448,15 +448,6 @@ export default function SalesListScreen() {
               accentColor={BrandColors.pink.primary}
               accessibilityLabel="Filter sales by Today, Week, Month or Date Range"
             />
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Create new sale"
-              style={({ pressed }) => [styles.addButton, pressed && styles.addButtonPressed]}
-              onPress={() => router.push('/(seller)/sales/new' as any)}
-              hitSlop={HitSlop.md}
-            >
-              <Ionicons name="cart-outline" size={20} color="#FFFFFF" />
-            </Pressable>
           </View>
         }
       />
@@ -639,8 +630,6 @@ export default function SalesListScreen() {
                 icon="calendar-outline"
                 title="No Sales Recorded"
                 description="No orders have been recorded for the selected period."
-                actionTitle="Create New Sale"
-                onAction={() => router.push('/(seller)/sales/new' as any)}
               />
             ) : (
               dailyGroups.map((group) => {
@@ -772,8 +761,6 @@ export default function SalesListScreen() {
                   ? `No ${selectedStatus.toLowerCase()} orders found for this filter.`
                   : 'No orders found for the selected date range.'
               }
-              actionTitle="Create First Sale"
-              onAction={() => router.push('/(seller)/sales/new' as any)}
             />
           ) : (
             <FlatList
@@ -1426,17 +1413,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     color: '#1D4ED8',
-  },
-  addButton: {
-    backgroundColor: BrandColors.pink.primary,
-    width: 36,
-    height: 36,
-    borderRadius: Radius.full,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  addButtonPressed: {
-    opacity: 0.8,
   },
   loadMoreRow: {
     flexDirection: 'row',

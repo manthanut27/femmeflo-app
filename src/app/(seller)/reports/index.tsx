@@ -13,7 +13,8 @@ import {
   View,
 } from 'react-native';
 import { sellerApi } from '@/api/seller';
-import type { SellerReportDailyRecord, SellerReportData, SellerReportPreset } from '@/api/types';
+import type { SellerReportDailyRecord, SellerReportData, SellerReportPreset, Shift } from '@/api/types';
+import { AttendanceLogSection } from '@/components/attendance/AttendanceLogSection';
 import { AttendanceFilterButton } from '@/components/common/AttendanceFilterModal';
 import { DateRangeFilterModal } from '@/components/common/DateRangeFilterModal';
 import { TargetProgressStrip } from '@/components/incentives/TargetProgressStrip';
@@ -31,8 +32,9 @@ import {
   Spacing,
   Typography,
 } from '@/constants/theme';
+import { useAuth } from '@/context/AuthContext';
 import { useDashboardBackHandler } from '@/hooks/useDashboardBackHandler';
-import { formatCurrencyINR, formatDateIST, formatTimeIST } from '@/utils/dateUtils';
+import { formatCurrencyINR, formatDateIST, formatTimeIST, getISTDateKey } from '@/utils/dateUtils';
 import {
   formatReportDuration,
   formatShortDateKey,
@@ -41,6 +43,7 @@ import {
 
 export default function SellerReportsScreen() {
   const router = useRouter();
+  const { user } = useAuth();
   const handleBack = useDashboardBackHandler('/(seller)');
 
   const [preset, setPreset] = useState<SellerReportPreset>('month');
@@ -49,6 +52,7 @@ export default function SellerReportsScreen() {
   const [filterModalOpen, setFilterModalOpen] = useState(false);
 
   const [report, setReport] = useState<SellerReportData | null>(null);
+  const [attendanceShifts, setAttendanceShifts] = useState<Shift[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -69,11 +73,35 @@ export default function SellerReportsScreen() {
       if (!silent) setLoading(true);
       setError(null);
       try {
-        const res = await sellerApi.getReport({
-          from: activeRange.fromDateKey,
-          to: activeRange.toDateKey,
-        });
+        const [res, historyRes, currentShiftRes] = await Promise.all([
+          sellerApi.getReport({
+            from: activeRange.fromDateKey,
+            to: activeRange.toDateKey,
+          }),
+          sellerApi
+            .getShiftHistory({
+              page: 1,
+              pageSize: 200,
+              from: activeRange.fromIso,
+              to: activeRange.toIso,
+            })
+            .catch(() => ({ items: [] as Shift[] })),
+          sellerApi.getCurrentShift().catch(() => ({ shift: null })),
+        ]);
         setReport(res);
+        const histItems = Array.isArray(historyRes?.items) ? historyRes.items : [];
+        const liveShift = (currentShiftRes as any)?.shift as Shift | null | undefined;
+        const mergedShifts = [...histItems];
+        if (liveShift && liveShift.startTime && !mergedShifts.some((s) => s.id === liveShift.id)) {
+          const shiftDateKey = getISTDateKey(liveShift.startTime);
+          const inRange =
+            (!activeRange.fromDateKey || shiftDateKey >= activeRange.fromDateKey) &&
+            (!activeRange.toDateKey || shiftDateKey <= activeRange.toDateKey);
+          if (inRange) {
+            mergedShifts.unshift(liveShift);
+          }
+        }
+        setAttendanceShifts(mergedShifts);
         setExpandedDates((prev) => {
           if (res.dailyRecords.length === 1) {
             return { ...prev, [res.dailyRecords[0].date]: true };
@@ -90,7 +118,7 @@ export default function SellerReportsScreen() {
         setRefreshing(false);
       }
     },
-    [activeRange.fromDateKey, activeRange.toDateKey]
+    [activeRange.fromDateKey, activeRange.toDateKey, activeRange.fromIso, activeRange.toIso]
   );
 
   useEffect(() => {
@@ -628,6 +656,13 @@ export default function SellerReportsScreen() {
                 );
               })
             )}
+
+            {/* Attendance Log moved from Today's Duty */}
+            <AttendanceLogSection
+              shifts={attendanceShifts}
+              rangeLabel={activeRange.label}
+              sellerName={user?.name}
+            />
           </View>
         </ScrollView>
       )}

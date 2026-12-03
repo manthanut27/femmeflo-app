@@ -442,26 +442,6 @@ export default function SellerDashboardScreen() {
     }
   }
 
-  function handleProtectedFieldAction(route: string, actionName: string) {
-    if (!currentShift) {
-      Alert.alert(
-        'Duty Shift Required',
-        `Please start your daily shift before you ${actionName}.`,
-        [
-          {
-            text: 'Start Shift Now',
-            onPress: () => {
-              setStartShiftModalVisible(true);
-            },
-          },
-          { text: 'Cancel', style: 'cancel' },
-        ]
-      );
-      return;
-    }
-    router.push(route as any);
-  }
-
   const formatRupees = (paise: number) => {
     return `₹${((paise || 0) / 100).toLocaleString('en-IN', {
       minimumFractionDigits: 2,
@@ -721,14 +701,6 @@ export default function SellerDashboardScreen() {
 
             {currentShift ? (
               <View style={styles.shiftActionsRow}>
-                <Button
-                  title="New Sale"
-                  variant="primary"
-                  size="sm"
-                  onPress={() => handleProtectedFieldAction('/(seller)/sales/new', 'record new sales')}
-                  icon={<Ionicons name="cart-outline" size={16} color="#FFFFFF" />}
-                  style={styles.shiftTrackerBtn}
-                />
                 <Button
                   title="Attendance"
                   variant="secondary"
@@ -1380,11 +1352,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: Spacing.sm,
     marginTop: Spacing.md,
-  },
-  shiftTrackerBtn: {
-    flex: 1.4,
-    minWidth: 130,
-    minHeight: 44,
   },
   endShiftBtn: {
     flex: 1,
