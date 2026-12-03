@@ -42,11 +42,11 @@ class MobileRealtimeSyncService {
     this.isRunning = true;
     this.connectionState = 'reconnecting';
 
-    // Poll every 10 seconds when foregrounded to avoid triggering server rate limits
+    // Poll every 6 seconds when foregrounded so approval/completion popups arrive promptly
     this.pollTimer = setInterval(() => {
       if (AppState.currentState && AppState.currentState !== 'active') return;
       this.pollUpdates();
-    }, 10000);
+    }, 6000);
 
     // Initial sync
     this.pollUpdates();

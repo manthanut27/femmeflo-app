@@ -22,6 +22,7 @@ import { useRealtimeSync } from '@/hooks/useRealtimeSync';
 import type { PaginationMeta, SaleItem, SellerDashboardData, SellerReportPreset } from '@/api/types';
 import { AttendanceFilterButton } from '@/components/common/AttendanceFilterModal';
 import { DateRangeFilterModal } from '@/components/common/DateRangeFilterModal';
+import { showInAppPopup } from '@/components/common/InAppNotificationPopup';
 import { PdfPreviewModal } from '@/components/common/PdfPreviewModal';
 import { RemittanceActionModal } from '@/components/sales/RemittanceActionModal';
 import { Badge } from '@/components/ui/Badge';
@@ -185,12 +186,16 @@ export default function SalesListScreen() {
         sentAt: dateStr,
       });
       const shopLabel = remittanceSale.customer?.shopName || 'this order';
+      const paidAmount = formatCurrencyINR(remittanceSale.totalAmountPaise ?? remittanceSale.totalPaise ?? 0);
       setRemittanceSale(null);
       DeviceEventEmitter.emit('SALES_SYNC', { saleId: remittanceSale.id, action: 'PAYMENT_SENT' });
-      Alert.alert(
-        'Deposit Recorded',
-        `Office Admin can now verify your payment handover for ${shopLabel} and mark the order completed.`
-      );
+      showInAppPopup({
+        title: `Deposit Recorded • ${paidAmount}`,
+        message: `Admin can now verify your payment handover for ${shopLabel}.`,
+        variant: 'success',
+        icon: 'cash-outline',
+        durationMs: 2800,
+      });
       loadSales(1, false);
     } catch (err: any) {
       Alert.alert('Deposit Update Failed', err?.message || 'Could not record payment deposit.');

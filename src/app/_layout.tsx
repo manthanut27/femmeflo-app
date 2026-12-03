@@ -3,6 +3,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import React, { useEffect } from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { InAppNotificationPopup } from '../components/common/InAppNotificationPopup';
 import { AuthProvider } from '../context/AuthContext';
 import { ImmersiveNavigationProvider } from '../context/ImmersiveNavigationContext';
 
@@ -35,6 +36,7 @@ export default function RootLayout() {
             <Stack.Screen name="(shared)" options={{ headerShown: false, presentation: 'modal' }} />
             <Stack.Screen name="+not-found" options={{ headerShown: false, presentation: 'card' }} />
           </Stack>
+          <InAppNotificationPopup />
         </ImmersiveNavigationProvider>
       </AuthProvider>
     </SafeAreaProvider>

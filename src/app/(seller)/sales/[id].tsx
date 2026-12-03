@@ -26,6 +26,7 @@ import { Card } from '@/components/ui/Card';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Header } from '@/components/ui/Header';
 import { LoadingState } from '@/components/ui/LoadingState';
+import { showInAppPopup } from '@/components/common/InAppNotificationPopup';
 import { PdfPreviewModal } from '@/components/common/PdfPreviewModal';
 import { RemittanceActionModal } from '@/components/sales/RemittanceActionModal';
 import { VoiceFeedbackTranslator } from '@/components/common/VoiceFeedbackTranslator';
@@ -185,10 +186,13 @@ export function SaleDetailView({ salesListRoute }: { salesListRoute?: string } =
       setSale(normalizeSale(updatedSale));
       setRemittanceModalVisible(false);
       DeviceEventEmitter.emit('SALES_SYNC', { saleId: id, action: 'PAYMENT_SENT' });
-      Alert.alert(
-        'Sent to Company Recorded',
-        `FemmeFlo Super Admin has been notified that payment for ${sale?.customer?.shopName || 'this order'} was sent.`
-      );
+      showInAppPopup({
+        title: 'Deposit Sent to Office',
+        message: `Admin has been notified that payment for ${sale?.customer?.shopName || 'this order'} was sent.`,
+        variant: 'success',
+        icon: 'cash-outline',
+        durationMs: 2800,
+      });
     } catch (err: any) {
       Alert.alert('Remittance Error', err.message || 'Could not record payment sent.');
     } finally {
