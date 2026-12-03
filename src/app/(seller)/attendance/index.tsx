@@ -1382,32 +1382,6 @@ export function SellerAttendanceView({
         subtitle={user?.name ? `${user.name} · Duty & Visits` : 'Daily Duty & Visits'}
         showBack
         onBack={handleBack}
-        rightAction={
-          isShiftActive ? (
-            <Button
-              title={activeShopVisit ? 'Check Out' : 'Check In'}
-              size="sm"
-              variant="primary"
-              style={activeShopVisit ? { backgroundColor: '#16A34A' } : undefined}
-              icon={<Ionicons name={activeShopVisit ? 'exit-outline' : 'location'} size={15} color="#FFFFFF" />}
-              onPress={() => {
-                if (activeShopVisit) {
-                  handleOpenCheckout(activeShopVisit);
-                } else {
-                  handleOpenCheckInModal();
-                }
-              }}
-            />
-          ) : (
-            <Button
-              title="New Shift"
-              size="sm"
-              variant="primary"
-              icon={<Ionicons name="add" size={16} color="#FFFFFF" />}
-              onPress={handleOpenStartShiftModal}
-            />
-          )
-        }
       />
 
       <ScrollView
@@ -1606,6 +1580,7 @@ export function SellerAttendanceView({
                   icon="storefront-outline"
                   iconColor="#0284C7"
                   iconBg="#F0F9FF"
+                  style={styles.kpiCardSpacious}
                 />
               </View>
               <View style={styles.statCol}>
@@ -1616,6 +1591,7 @@ export function SellerAttendanceView({
                   icon="navigate-outline"
                   iconColor="#D97706"
                   iconBg="#FFFBEB"
+                  style={styles.kpiCardSpacious}
                 />
               </View>
             </View>
@@ -1628,6 +1604,7 @@ export function SellerAttendanceView({
                   icon="time-outline"
                   iconColor={BrandColors.pink.primary}
                   iconBg={BrandColors.pink.subtle}
+                  style={styles.kpiCardSpacious}
                 />
               </View>
               <View style={styles.statCol}>
@@ -1638,6 +1615,7 @@ export function SellerAttendanceView({
                   icon="checkmark-circle-outline"
                   iconColor={BrandColors.green.primary}
                   iconBg={BrandColors.green.subtle}
+                  style={styles.kpiCardSpacious}
                 />
               </View>
             </View>
@@ -2650,27 +2628,28 @@ const styles = StyleSheet.create({
   },
   heroCard: {
     backgroundColor: Colors.light.surface,
-    padding: Spacing.lg,
+    padding: Spacing.xl,
     borderRadius: Radius.lg,
     borderWidth: 1,
     borderColor: Colors.light.border,
-    marginBottom: Spacing.md,
+    marginBottom: Spacing.lg,
     ...Shadows.sm,
   },
   heroHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
-    marginBottom: Spacing.md,
+    marginBottom: Spacing.lg,
   },
   heroOverline: {
     ...Typography.overline,
     color: Colors.light.textSecondary,
-    marginBottom: 2,
+    marginBottom: 4,
   },
   heroTimer: {
     ...Typography.display,
-    fontSize: 32,
+    fontSize: 36,
+    lineHeight: 42,
     color: Colors.light.heading,
   },
   heroDetails: {
@@ -2681,7 +2660,7 @@ const styles = StyleSheet.create({
   heroDetailRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: Spacing.xs,
+    marginBottom: Spacing.sm,
   },
   heroDetailText: {
     ...Typography.bodySmall,
@@ -2709,7 +2688,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: Spacing.sm,
+    marginBottom: Spacing.md,
     gap: Spacing.sm,
   },
   kpiSectionTitle: {
@@ -2721,15 +2700,20 @@ const styles = StyleSheet.create({
     color: Colors.light.textSecondary,
   },
   statsGrid: {
-    gap: Spacing.sm,
-    marginBottom: Spacing.lg,
+    gap: Spacing.md,
+    marginBottom: Spacing.xl,
   },
   statsGridRow: {
     flexDirection: 'row',
-    gap: Spacing.sm,
+    gap: Spacing.md,
   },
   statCol: {
     flex: 1,
+  },
+  kpiCardSpacious: {
+    minHeight: 128,
+    padding: Spacing.lg,
+    justifyContent: 'space-between',
   },
   timelineSection: {
     marginTop: Spacing.xs,
