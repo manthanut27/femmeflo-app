@@ -2,6 +2,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import * as ImagePicker from 'expo-image-picker';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
   Modal,
@@ -267,6 +268,7 @@ export function SellerAttendanceView({
   // End Shift Form State
   const [endModalVisible, setEndModalVisible] = useState(false);
   const [endNotes, setEndNotes] = useState('');
+  const [isStartingShift, setIsStartingShift] = useState(false);
   const [isEndingShift, setIsEndingShift] = useState(false);
 
   // Duty Shift Start Authentication Modal (Fingerprint & Mobile Password)
@@ -542,103 +544,110 @@ export function SellerAttendanceView({
   }
 
   async function handleVerifiedShiftStart(authResult: FaceVerificationResult | ShiftAuthResult) {
+    if (isStartingShift) return;
     setFaceModalVisible(false);
     setShiftAuthModalVisible(false);
+    setIsStartingShift(true);
     setFeedback(null);
 
-    const isFreshLocation =
-      currentLocation?.timestamp != null && Date.now() - currentLocation.timestamp < 30000;
-    let loc: LocationResult | null = isFreshLocation ? currentLocation : await fetchLiveLocation(true);
-
-    if (!loc) {
-      const coords = await acquireCoordinates();
-      if (coords) {
-        loc = { latitude: coords.latitude, longitude: coords.longitude };
-      }
-    }
-
-    if (!loc) {
-      Alert.alert(
-        'GPS Location Required',
-        'Could not capture your live GPS location to start duty. Please turn ON device Location / High Accuracy and try again.'
-      );
-      return;
-    }
-
-    const r = authResult as any;
     try {
-      const res = await sellerApi.startShift({
-        startOdometerKm: 0,
-        latitude: loc.latitude,
-        longitude: loc.longitude,
-        address: loc.address || (pendingNotes ? `Start notes: ${pendingNotes}` : undefined),
-        faceVerified: r?.faceVerified ?? false,
-        facePhoto: r?.facePhoto || '',
-        faceConfidence: r?.faceConfidence ?? r?.confidence ?? 1.0,
-        faceMethod: r?.faceMethod || (r?.method === 'FINGERPRINT' ? 'FINGERPRINT_BACKUP' : r?.method === 'MOBILE_PASSWORD' ? 'PASSWORD_BACKUP' : 'FACE_MATCH_VERIFIED'),
-        faceVerificationToken: r?.faceVerificationToken,
-        backupPassword: r?.backupPassword,
-      });
+      // Reuse GPS location already acquired when opening Start Duty modal if within 90s
+      const isFreshLocation =
+        currentLocation?.timestamp != null && Date.now() - currentLocation.timestamp < 90000;
+      let loc: LocationResult | null = isFreshLocation ? currentLocation : await fetchLiveLocation(true);
 
-      const startedShift = (res as any)?.shift || (res as any)?.data?.shift || (res as any)?.data || res;
-      if (startedShift && typeof startedShift === 'object') {
-        const enrichedShift: Shift = {
-          ...startedShift,
-          startLatitude: startedShift.startLatitude ?? loc.latitude,
-          startLongitude: startedShift.startLongitude ?? loc.longitude,
-          startAddress: loc.address || startedShift.startAddress,
-          startOdometerKm: 0,
-        };
-        setCurrentShift(enrichedShift);
-        await draftStorage.saveActiveShift(userId, enrichedShift);
+      if (!loc) {
+        const coords = await acquireCoordinates();
+        if (coords) {
+          loc = { latitude: coords.latitude, longitude: coords.longitude };
+        }
       }
-      setStartNotes('');
 
-      const areaLabel = formatShortAddressLabel(
-        loc.address,
-        loc.street || loc.village || loc.district || 'your area'
-      );
-      setFeedback({
-        type: 'success',
-        title: 'Duty Started',
-        message: `Duty started with verification at ${areaLabel}.`,
-      });
-      Alert.alert('Duty Started', `Duty is now active.\nLocation: ${areaLabel}`);
-      loadShiftData();
-    } catch (err: any) {
-      const status = err?.statusCode || err?.status;
-      if (typeof status === 'number' && status >= 400 && status < 500) {
-        setFeedback({
-          type: 'error',
-          title: 'Verification Failed',
-          message: err?.message || 'Shift start verification failed.',
-        });
-        Alert.alert('Verification Failed', err?.message || 'Shift start verification failed.');
+      if (!loc) {
+        Alert.alert(
+          'GPS Location Required',
+          'Could not capture your live GPS location to start duty. Please turn ON device Location / High Accuracy and try again.'
+        );
         return;
       }
-      console.warn('Shift start API offline error, falling back to local active shift:', err);
-      const fallbackShift: Shift = {
-        id: `shift_local_${Date.now()}`,
-        sellerId: userId || 'local_user',
-        status: 'ACTIVE',
-        startTime: new Date().toISOString(),
-        startLatitude: loc.latitude,
-        startLongitude: loc.longitude,
-        startAddress: loc.address || undefined,
-        startOdometerKm: 0,
-      };
-      setCurrentShift(fallbackShift);
-      if (userId) {
-        await draftStorage.saveActiveShift(userId, fallbackShift).catch(() => {});
+
+      const r = authResult as any;
+      try {
+        const res = await sellerApi.startShift({
+          startOdometerKm: 0,
+          latitude: loc.latitude,
+          longitude: loc.longitude,
+          address: loc.address || (pendingNotes ? `Start notes: ${pendingNotes}` : undefined),
+          faceVerified: r?.faceVerified ?? false,
+          facePhoto: r?.facePhoto || '',
+          faceConfidence: r?.faceConfidence ?? r?.confidence ?? 1.0,
+          faceMethod: r?.faceMethod || (r?.method === 'FINGERPRINT' ? 'FINGERPRINT_BACKUP' : r?.method === 'MOBILE_PASSWORD' ? 'PASSWORD_BACKUP' : 'FACE_MATCH_VERIFIED'),
+          faceVerificationToken: r?.faceVerificationToken,
+          backupPassword: r?.backupPassword,
+        });
+
+        const startedShift = (res as any)?.shift || (res as any)?.data?.shift || (res as any)?.data || res;
+        if (startedShift && typeof startedShift === 'object') {
+          const enrichedShift: Shift = {
+            ...startedShift,
+            startLatitude: startedShift.startLatitude ?? loc.latitude,
+            startLongitude: startedShift.startLongitude ?? loc.longitude,
+            startAddress: loc.address || startedShift.startAddress,
+            startOdometerKm: 0,
+          };
+          setCurrentShift(enrichedShift);
+          await draftStorage.saveActiveShift(userId, enrichedShift);
+        }
+        setStartNotes('');
+
+        const areaLabel = formatShortAddressLabel(
+          loc.address,
+          loc.street || loc.village || loc.district || 'your area'
+        );
+        setFeedback({
+          type: 'success',
+          title: 'Duty Started',
+          message: `Duty started with verification at ${areaLabel}.`,
+        });
+        Alert.alert('Duty Started', `Duty is now active.\nLocation: ${areaLabel}`);
+        loadShiftData();
+      } catch (err: any) {
+        const status = err?.statusCode || err?.status;
+        if (typeof status === 'number' && status >= 400 && status < 500) {
+          setFeedback({
+            type: 'error',
+            title: 'Verification Failed',
+            message: err?.message || 'Shift start verification failed.',
+          });
+          Alert.alert('Verification Failed', err?.message || 'Shift start verification failed.');
+          return;
+        }
+        console.warn('Shift start API offline error, falling back to local active shift:', err);
+        const fallbackShift: Shift = {
+          id: `shift_local_${Date.now()}`,
+          sellerId: userId || 'local_user',
+          status: 'ACTIVE',
+          startTime: new Date().toISOString(),
+          startLatitude: loc.latitude,
+          startLongitude: loc.longitude,
+          startAddress: loc.address || undefined,
+          startOdometerKm: 0,
+        };
+        setCurrentShift(fallbackShift);
+        if (userId) {
+          await draftStorage.saveActiveShift(userId, fallbackShift).catch(() => {});
+        }
+        setStartNotes('');
+        const areaLabel = formatShortAddressLabel(loc.address, loc.street || 'your location');
+        setFeedback({
+          type: 'success',
+          title: 'Shift Started',
+          message: `Duty started at ${areaLabel}.`,
+        });
+        Alert.alert('Shift Started', `Duty is now active at ${areaLabel}.`);
       }
-      setStartNotes('');
-      const areaLabel = formatShortAddressLabel(loc.address, loc.street || 'your location');
-      setFeedback({
-        type: 'success',
-        title: 'Shift Started',
-        message: `Duty started at ${areaLabel}.`,
-      });
-      Alert.alert('Shift Started', `Duty is now active at ${areaLabel}.`);
+    } finally {
+      setIsStartingShift(false);
     }
   }
 
@@ -2662,6 +2671,27 @@ export function SellerAttendanceView({
           onDoneAfterSave={() => closeQuickAddShopModal()}
         />
       </Modal>
+
+      {/* Post-Verification Blocking Progress Modal (prevents confusion / accidental back while GPS & server save) */}
+      <Modal
+        visible={isStartingShift || isEndingShift}
+        transparent
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={() => {}}
+      >
+        <View style={styles.dutyProcessingOverlay}>
+          <View style={styles.dutyProcessingCard}>
+            <ActivityIndicator size="large" color={BrandColors.pink.primary} />
+            <Text style={styles.dutyProcessingTitle}>
+              {isStartingShift ? "Starting Today's Duty..." : "Ending Today's Duty..."}
+            </Text>
+            <Text style={styles.dutyProcessingSub}>
+              Verification passed! Saving GPS location and syncing with server. Please wait...
+            </Text>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -2670,6 +2700,35 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: Colors.light.background,
+  },
+  dutyProcessingOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.65)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: Spacing.xl,
+  },
+  dutyProcessingCard: {
+    width: '100%',
+    maxWidth: 320,
+    backgroundColor: Colors.light.surface,
+    borderRadius: Radius.xl,
+    padding: Spacing.xl,
+    alignItems: 'center',
+    ...Shadows.lg,
+  },
+  dutyProcessingTitle: {
+    ...Typography.h3,
+    color: Colors.light.heading,
+    marginTop: Spacing.md,
+    textAlign: 'center',
+  },
+  dutyProcessingSub: {
+    ...Typography.bodySmall,
+    color: Colors.light.textSecondary,
+    marginTop: Spacing.xs,
+    textAlign: 'center',
+    lineHeight: 20,
   },
   scrollContent: {
     padding: Spacing.md,

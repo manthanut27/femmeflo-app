@@ -258,7 +258,7 @@ export default function SellerDashboardScreen() {
     setIsShiftSubmitting(true);
 
     const isFreshLocation =
-      currentLocation?.timestamp != null && Date.now() - currentLocation.timestamp < 30000;
+      currentLocation?.timestamp != null && Date.now() - currentLocation.timestamp < 90000;
     let loc: LocationResult | null = isFreshLocation ? currentLocation : await fetchLiveLocation(true);
     if (!loc) {
       const coords = await acquireCoordinates();
@@ -1082,10 +1082,25 @@ export default function SellerDashboardScreen() {
       {/* Background Shift Submitting Overlay */}
       {isShiftSubmitting && (
         <View style={styles.loadingOverlay}>
-          <ActivityIndicator size="large" color={BrandColors.pink.primary} />
-          <Text style={styles.loadingOverlayText}>
-            {shiftAuthModalVisible ? 'Locking GPS & Starting Shift...' : 'Locking GPS & Updating Shift...'}
-          </Text>
+          <View
+            style={{
+              backgroundColor: Colors.light.surface,
+              borderRadius: Radius.xl,
+              padding: Spacing.xl,
+              width: '84%',
+              maxWidth: 320,
+              alignItems: 'center',
+              ...Shadows.lg,
+            }}
+          >
+            <ActivityIndicator size="large" color={BrandColors.pink.primary} />
+            <Text style={[styles.loadingOverlayText, { color: Colors.light.heading, textAlign: 'center' }]}>
+              {shiftAuthModalVisible ? 'Locking GPS & Starting Duty...' : "Starting Today's Duty..."}
+            </Text>
+            <Text style={{ ...Typography.bodySmall, color: Colors.light.textSecondary, marginTop: 6, textAlign: 'center' }}>
+              Verification passed! Saving GPS location &amp; syncing. Please wait...
+            </Text>
+          </View>
         </View>
       )}
 

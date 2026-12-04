@@ -540,12 +540,12 @@ export function FaceVerificationModal({
           return;
         }
 
-        // Wait ~1.75s after prompting "Turn slightly LEFT/RIGHT" before capturing Phase 2
+        // Wait ~2.1s after prompting "Turn face LEFT/RIGHT" so real users turn clearly (~10-20°)
         challengeTicksWait += 1;
-        progress = Math.min(45 + challengeTicksWait * 5, 95);
+        progress = Math.min(45 + challengeTicksWait * 4, 95);
         setScanProgress(progress);
 
-        if (challengeTicksWait >= 10 && !challengeCaptured && !captureInFlightRef.current) {
+        if (challengeTicksWait >= 12 && !challengeCaptured && !captureInFlightRef.current) {
           challengeCaptured = true;
           if (scanIntervalRef.current) {
             clearInterval(scanIntervalRef.current);
@@ -857,8 +857,8 @@ export function FaceVerificationModal({
                         : livenessPhase === 'CENTER'
                         ? `Step 1/2: Look straight in circle (${scanProgress}%)`
                         : challengeType === 'TURN_LEFT'
-                        ? `Step 2/2: Turn head slightly LEFT (${scanProgress}%)`
-                        : `Step 2/2: Turn head slightly RIGHT (${scanProgress}%)`}
+                        ? `Step 2/2: Turn face clearly LEFT (${scanProgress}%)`
+                        : `Step 2/2: Turn face clearly RIGHT (${scanProgress}%)`}
                     </Text>
                   </View>
                   <View style={styles.progressBarBg}>
