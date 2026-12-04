@@ -587,11 +587,14 @@ export const sellerApi = {
 
   async verifyShiftFace(payload: {
     facePhoto: string;
+    challengePhoto?: string;
+    challengeType?: 'TURN_LEFT' | 'TURN_RIGHT' | 'NOD';
     purpose: 'START' | 'END';
   }): Promise<import('./types').VerifyShiftFaceResponse> {
     return apiRequest<import('./types').VerifyShiftFaceResponse>('seller/shifts/verify-face', {
       method: 'POST',
       body: JSON.stringify(payload),
+      timeoutMs: 35000,
     });
   },
 

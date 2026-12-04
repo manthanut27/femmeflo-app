@@ -1,6 +1,6 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter } from 'expo-router';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Image,
   Keyboard,
@@ -17,7 +17,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button } from '@/components/ui/Button';
 import { FeedbackBanner } from '@/components/ui/FeedbackBanner';
 import { Input } from '@/components/ui/Input';
-import { BrandColors, Colors, HitSlop, Radius, Shadows, Spacing, Typography } from '@/constants/theme';
+import { BrandColors, Colors, Radius, Shadows, Spacing, Typography } from '@/constants/theme';
 import { useAuth } from '@/context/AuthContext';
 import { loginAttemptLimiter, type LoginAttemptStatus } from '@/utils/loginLimiter';
 import {
@@ -96,34 +96,40 @@ export default function LoginScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
 
-  const scrollFocusedFieldIntoView = (field: 'identifier' | 'password' | null, kbHeight: number) => {
-    if (!field || kbHeight <= 0) return;
-    const baseHeight = maxScrollHeightRef.current || currentScrollHeightRef.current;
-    const shrunkByOs = Math.max(0, baseHeight - currentScrollHeightRef.current);
-    const remainingOverlap = Platform.OS === 'android' ? Math.max(0, kbHeight - shrunkByOs) : 0;
-    const visibleHeight = Math.max(220, currentScrollHeightRef.current - remainingOverlap);
+  const scrollFocusedFieldIntoView = useCallback(
+    (field: 'identifier' | 'password' | null, kbHeight: number) => {
+      // Only scroll up when the cursor moves into the Password box; keep Email stationary
+      if (field !== 'password' || kbHeight <= 0) return;
 
-    const targetBottom =
-      field === 'password'
-        ? cardTopYRef.current + passwordBottomYRef.current + 96
-        : cardTopYRef.current + Math.max(180, passwordBottomYRef.current - 20);
-    const scrollY = Math.max(0, targetBottom - visibleHeight + Spacing.md);
+      const doScroll = () => {
+        const baseHeight = maxScrollHeightRef.current || currentScrollHeightRef.current;
+        const shrunkByOs = Math.max(0, baseHeight - currentScrollHeightRef.current);
+        const remainingOverlap = Platform.OS === 'android' ? Math.max(0, kbHeight - shrunkByOs) : 0;
+        const visibleHeight = Math.max(200, currentScrollHeightRef.current - remainingOverlap);
+        const targetBottom = cardTopYRef.current + passwordBottomYRef.current + 120;
+        const scrollY = Math.max(0, targetBottom - visibleHeight + Spacing.xl);
+        scrollViewRef.current?.scrollTo({ y: Math.max(scrollY, 150), animated: true });
+      };
 
-    requestAnimationFrame(() => {
-      scrollViewRef.current?.scrollTo({ y: scrollY, animated: true });
-    });
-  };
+      requestAnimationFrame(doScroll);
+      setTimeout(doScroll, 140);
+      setTimeout(doScroll, 280);
+    },
+    []
+  );
 
   useEffect(() => {
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
     const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
 
     const showSub = Keyboard.addListener(showEvent, (e) => {
-      const nextHeight = e?.endCoordinates?.height ?? 280;
+      const nextHeight = e?.endCoordinates?.height ?? 320;
       setKeyboardHeight(nextHeight);
-      setTimeout(() => {
-        scrollFocusedFieldIntoView(focusedFieldRef.current || 'password', nextHeight);
-      }, 60);
+      if (focusedFieldRef.current === 'password') {
+        setTimeout(() => {
+          scrollFocusedFieldIntoView('password', nextHeight);
+        }, 60);
+      }
     });
     const hideSub = Keyboard.addListener(hideEvent, () => {
       setKeyboardHeight(0);
@@ -133,7 +139,7 @@ export default function LoginScreen() {
       showSub.remove();
       hideSub.remove();
     };
-  }, []);
+  }, [scrollFocusedFieldIntoView]);
 
   const activeRole = ROLES[selectedRole];
 
@@ -297,16 +303,23 @@ export default function LoginScreen() {
 
   const isFormValid = identifier.trim().length > 0 && password.length > 0;
   const shrunkByOs = Math.max(0, maxScrollHeightRef.current - currentScrollHeightRef.current);
+  // Add 36px safety clearance for OEM keyboard bars (e.g. Vivo secure keyboard banner)
   const androidExtraBottomPadding =
-    Platform.OS === 'android' ? Math.max(0, keyboardHeight - shrunkByOs) : 0;
+    Platform.OS === 'android' && keyboardHeight > 0
+      ? Math.max(0, keyboardHeight - shrunkByOs) + 36
+      : 0;
 
   return (
     <KeyboardAvoidingView
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      style={styles.keyboardView}
+      style={[
+        styles.keyboardView,
+        androidExtraBottomPadding > 0 ? { paddingBottom: androidExtraBottomPadding } : null,
+      ]}
     >
       <ScrollView
         ref={scrollViewRef}
+        automaticallyAdjustKeyboardInsets
         onLayout={(e) => {
           const h = e.nativeEvent.layout.height;
           currentScrollHeightRef.current = h;
@@ -316,10 +329,9 @@ export default function LoginScreen() {
         }}
         contentContainerStyle={[
           styles.scrollContent,
-          keyboardHeight > 0 && { justifyContent: 'flex-start' },
           {
-            paddingTop: Math.max(insets.top + Spacing.md, Spacing.xl),
-            paddingBottom: insets.bottom + Spacing.huge + androidExtraBottomPadding + (keyboardHeight > 0 ? Spacing.xxl : 0),
+            paddingTop: Math.max(insets.top + Spacing.sm, Spacing.md),
+            paddingBottom: insets.bottom + Spacing.xxl,
           },
         ]}
         keyboardShouldPersistTaps="handled"
@@ -327,19 +339,18 @@ export default function LoginScreen() {
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.containerBox}>
-          {/* Brand Header */}
-          <View style={styles.header}>
+          {/* Compact Top-Middle Logo */}
+          <View style={styles.compactLogoWrap}>
             <Image
               source={require('../../../assets/images/femmeflo-logo.png')}
-              style={styles.brandLogo}
+              style={styles.compactLogo}
               resizeMode="contain"
               accessibilityRole="image"
               accessibilityLabel="FemmeFlo logo"
             />
-            <Text style={styles.subtitle}>Field Sales & Stock</Text>
           </View>
 
-          {/* Three Role Tabs Selector */}
+          {/* Three Role Tabs Selector (pinned cleanly at top) */}
           <View style={styles.roleSelectorCard}>
             <Text style={styles.roleSelectorHeading}>CHOOSE YOUR ROLE</Text>
             <View style={styles.roleTabsRow}>
@@ -392,44 +403,6 @@ export default function LoginScreen() {
               cardTopYRef.current = e.nativeEvent.layout.y;
             }}
           >
-            {/* Active Portal Header Banner */}
-            <View
-              style={[
-                styles.portalBanner,
-                {
-                  backgroundColor: activeRole.subtleBg,
-                  borderColor: activeRole.borderColor,
-                },
-              ]}
-            >
-              <View style={styles.portalBannerLeft}>
-                <View
-                  style={[
-                    styles.portalIconCircle,
-                    { backgroundColor: activeRole.primaryColor },
-                  ]}
-                >
-                  <Ionicons name={activeRole.iconName} size={16} color="#FFFFFF" />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.portalBannerTitle, { color: activeRole.primaryColor }]}>
-                    {activeRole.portalTitle}
-                  </Text>
-                  <Text style={styles.portalBannerSubtitle}>{activeRole.portalSubtitle}</Text>
-                </View>
-              </View>
-              <View
-                style={[
-                  styles.portalBadge,
-                  { backgroundColor: activeRole.borderColor },
-                ]}
-              >
-                <Text style={[styles.portalBadgeText, { color: activeRole.primaryColor }]}>
-                  {activeRole.badgeLabel}
-                </Text>
-              </View>
-            </View>
-
             {/* Error Banner */}
             {error ? (
               <FeedbackBanner
@@ -447,9 +420,7 @@ export default function LoginScreen() {
               onChangeText={handleIdentifierChange}
               onFocus={() => {
                 focusedFieldRef.current = 'identifier';
-                if (keyboardHeight > 0) {
-                  scrollFocusedFieldIntoView('identifier', keyboardHeight);
-                }
+                scrollViewRef.current?.scrollTo({ y: 0, animated: true });
               }}
               onBlur={handleIdentifierBlur}
               autoCapitalize="none"
@@ -492,17 +463,6 @@ export default function LoginScreen() {
                 importantForAutofill="yes"
                 leftIcon={<Ionicons name="lock-closed-outline" size={18} color={Colors.light.textMuted} />}
               />
-            </View>
-
-            {/* Forgot Password Row */}
-            <View style={styles.forgotRow}>
-              <Pressable
-                hitSlop={HitSlop.md}
-                onPress={() => router.push('/(auth)/forgot-password' as any)}
-                style={styles.forgotButton}
-              >
-                <Text style={styles.forgotText}>Forgot password?</Text>
-              </Pressable>
             </View>
 
             {/* Submit Button */}
@@ -559,7 +519,7 @@ const styles = StyleSheet.create({
   scrollContent: {
     flexGrow: 1,
     paddingHorizontal: Spacing.lg,
-    justifyContent: 'center',
+    justifyContent: 'flex-start',
     alignItems: 'center',
   },
   containerBox: {
@@ -567,38 +527,13 @@ const styles = StyleSheet.create({
     maxWidth: 440,
     alignSelf: 'center',
   },
-  header: {
+  compactLogoWrap: {
     alignItems: 'center',
-    marginBottom: Spacing.lg,
-  },
-  brandLogo: {
-    width: 220,
-    height: 84,
-    marginBottom: Spacing.xs,
-  },
-  logoBadge: {
-    width: 64,
-    height: 64,
-    borderRadius: Radius.full,
-    backgroundColor: BrandColors.pink.subtle,
-    alignItems: 'center',
-    justifyContent: 'center',
     marginBottom: Spacing.sm,
-    borderWidth: 1.5,
-    borderColor: BrandColors.pink.tint,
-    ...Shadows.sm,
   },
-  title: {
-    fontSize: Typography.headlineSm.fontSize,
-    fontWeight: '800',
-    color: Colors.light.heading,
-    letterSpacing: -0.5,
-  },
-  subtitle: {
-    fontSize: Typography.bodySm.fontSize,
-    color: Colors.light.textSecondary,
-    marginTop: 2,
-    textAlign: 'center',
+  compactLogo: {
+    width: 148,
+    height: 46,
   },
   roleSelectorCard: {
     backgroundColor: '#FFFFFF',
@@ -645,62 +580,8 @@ const styles = StyleSheet.create({
     borderColor: Colors.light.border,
     ...Shadows.md,
   },
-  portalBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    padding: Spacing.sm,
-    borderRadius: Radius.lg,
-    borderWidth: 1,
-    marginBottom: Spacing.md,
-  },
-  portalBannerLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flex: 1,
-  },
-  portalIconCircle: {
-    width: 32,
-    height: 32,
-    borderRadius: Radius.full,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: Spacing.sm,
-  },
-  portalBannerTitle: {
-    fontSize: Typography.labelMd.fontSize,
-    fontWeight: '700',
-  },
-  portalBannerSubtitle: {
-    fontSize: Typography.caption.fontSize,
-    color: Colors.light.textSecondary,
-    marginTop: 1,
-  },
-  portalBadge: {
-    paddingHorizontal: Spacing.xs,
-    paddingVertical: 2,
-    borderRadius: Radius.sm,
-    marginLeft: Spacing.xs,
-  },
-  portalBadgeText: {
-    fontSize: Typography.caption.fontSize,
-    fontWeight: '700',
-  },
-  forgotRow: {
-    alignItems: 'flex-end',
-    marginBottom: Spacing.md,
-    marginTop: -Spacing.xs,
-  },
-  forgotButton: {
-    paddingVertical: Spacing.xs,
-  },
-  forgotText: {
-    fontSize: Typography.bodySm.fontSize,
-    color: BrandColors.pink.primary,
-    fontWeight: '600',
-  },
   submitButton: {
-    marginTop: Spacing.xs,
+    marginTop: Spacing.sm,
   },
   footer: {
     alignItems: 'center',

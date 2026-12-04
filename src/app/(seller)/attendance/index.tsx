@@ -117,8 +117,27 @@ export function SellerAttendanceView({
   backRoute?: string;
 } = {}) {
   const insets = useSafeAreaInsets();
-  const { width } = useResponsiveLayout();
-  const isCompactScreen = width < 380;
+  const { width, isSmallMobile, isTablet, scaleFontSize } = useResponsiveLayout();
+  const isCompactScreen = width < 380 || isSmallMobile;
+  const heroPadH = isTablet ? Spacing.xxl : isCompactScreen ? Spacing.md : Spacing.xl;
+  const heroPadV = isTablet ? Spacing.xxl + 4 : isCompactScreen ? Spacing.lg : Spacing.xl;
+  const timerFontSize = isTablet
+    ? 58
+    : width < 350
+      ? 34
+      : isCompactScreen
+        ? 40
+        : Math.min(50, Math.round(scaleFontSize(46)));
+  const timerLineHeight = Math.round(timerFontSize * 1.14);
+  const kpiCardDynamicStyle = useMemo(
+    () => ({
+      minHeight: isTablet ? 144 : isCompactScreen ? 104 : 120,
+      padding: isTablet ? Spacing.xl : isCompactScreen ? Spacing.md : Spacing.lg,
+      justifyContent: 'space-between' as const,
+    }),
+    [isTablet, isCompactScreen]
+  );
+  const gridGap = isTablet ? Spacing.lg : isCompactScreen ? Spacing.sm : Spacing.md;
   const { user, role } = useAuth();
   const userId = user?.id || 'anonymous';
   const handleBack = useDashboardBackHandler(backRoute || (role === 'MANAGER' ? '/(manager)' : '/(seller)'));
@@ -1443,19 +1462,44 @@ export function SellerAttendanceView({
           ) : null}
 
           {/* 1. Live Duty Control Card */}
-          <Card style={styles.heroCard}>
-            <View style={styles.heroHeader}>
+          <Card
+            style={[
+              styles.heroCard,
+              {
+                paddingHorizontal: heroPadH,
+                paddingVertical: heroPadV,
+                marginBottom: isCompactScreen ? Spacing.md : Spacing.xl,
+              },
+            ]}
+          >
+            <View style={[styles.heroHeader, isCompactScreen && { marginBottom: Spacing.md }]}>
               <View style={{ flex: 1, minWidth: 0, marginRight: Spacing.sm }}>
-                <Text style={styles.heroOverline}>
+                <Text
+                  style={[styles.heroOverline, isTablet && { fontSize: 15 }]}
+                  maxFontSizeMultiplier={1.25}
+                >
                   {isShiftActive ? 'Ongoing Duty' : "Today's Duty"}
                 </Text>
-                <Text style={styles.heroTimer}>{isShiftActive ? elapsedTime : todayTotalTimer}</Text>
+                <Text
+                  style={[
+                    styles.heroTimer,
+                    { fontSize: timerFontSize, lineHeight: timerLineHeight },
+                  ]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.62}
+                  maxFontSizeMultiplier={1.2}
+                >
+                  {isShiftActive ? elapsedTime : todayTotalTimer}
+                </Text>
               </View>
-              <Badge
-                label={isShiftActive ? 'ON DUTY' : 'OFF DUTY'}
-                variant={isShiftActive ? 'ACTIVE' : 'neutral'}
-                pulse={isShiftActive}
-              />
+              <View style={{ flexShrink: 0 }}>
+                <Badge
+                  label={isShiftActive ? 'ON DUTY' : 'OFF DUTY'}
+                  variant={isShiftActive ? 'ACTIVE' : 'neutral'}
+                  pulse={isShiftActive}
+                />
+              </View>
             </View>
 
             {isShiftActive && currentShift ? (
@@ -1589,8 +1633,8 @@ export function SellerAttendanceView({
             </View>
           </View>
 
-          <View style={styles.statsGrid}>
-            <View style={styles.statsGridRow}>
+          <View style={[styles.statsGrid, { gap: gridGap }]}>
+            <View style={[styles.statsGridRow, { gap: gridGap }]}>
               <View style={styles.statCol}>
                 <StatCard
                   title="Shops Visited"
@@ -1599,7 +1643,7 @@ export function SellerAttendanceView({
                   icon="storefront-outline"
                   iconColor="#0284C7"
                   iconBg="#F0F9FF"
-                  style={styles.kpiCardSpacious}
+                  style={kpiCardDynamicStyle}
                 />
               </View>
               <View style={styles.statCol}>
@@ -1610,11 +1654,11 @@ export function SellerAttendanceView({
                   icon="navigate-outline"
                   iconColor="#D97706"
                   iconBg="#FFFBEB"
-                  style={styles.kpiCardSpacious}
+                  style={kpiCardDynamicStyle}
                 />
               </View>
             </View>
-            <View style={styles.statsGridRow}>
+            <View style={[styles.statsGridRow, { gap: gridGap }]}>
               <View style={styles.statCol}>
                 <StatCard
                   title="Total Time"
@@ -1623,7 +1667,7 @@ export function SellerAttendanceView({
                   icon="time-outline"
                   iconColor={BrandColors.pink.primary}
                   iconBg={BrandColors.pink.subtle}
-                  style={styles.kpiCardSpacious}
+                  style={kpiCardDynamicStyle}
                 />
               </View>
               <View style={styles.statCol}>
@@ -1634,7 +1678,7 @@ export function SellerAttendanceView({
                   icon="checkmark-circle-outline"
                   iconColor={BrandColors.green.primary}
                   iconBg={BrandColors.green.subtle}
-                  style={styles.kpiCardSpacious}
+                  style={kpiCardDynamicStyle}
                 />
               </View>
             </View>

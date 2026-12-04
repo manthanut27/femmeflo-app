@@ -130,6 +130,13 @@ type VerificationStep =
   | 'VERIFIED'
   | 'ERROR';
 
+type LivenessChallengeType = 'TURN_LEFT' | 'TURN_RIGHT';
+type LivenessPhase = 'CENTER' | 'CHALLENGE';
+
+function pickRandomChallenge(): LivenessChallengeType {
+  return Math.random() < 0.5 ? 'TURN_LEFT' : 'TURN_RIGHT';
+}
+
 export function FaceVerificationModal({
   visible,
   mode,
@@ -141,6 +148,8 @@ export function FaceVerificationModal({
   onBackupFallback,
 }: FaceVerificationModalProps) {
   const [step, setStep] = useState<VerificationStep>('INITIALIZING');
+  const [livenessPhase, setLivenessPhase] = useState<LivenessPhase>('CENTER');
+  const [challengeType, setChallengeType] = useState<LivenessChallengeType>(() => pickRandomChallenge());
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [matchStatusLabel, setMatchStatusLabel] = useState<string>('Face Verified! ✓');
   const [capturedPhotoUri, setCapturedPhotoUri] = useState<string | null>(null);
@@ -158,6 +167,8 @@ export function FaceVerificationModal({
   const scanIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const isVerifiedDispatchedRef = useRef<boolean>(false);
   const captureInFlightRef = useRef<boolean>(false);
+  const centerFrameRef = useRef<{ previewUri: string; dataUrl: string } | null>(null);
+  const challengeTypeRef = useRef<LivenessChallengeType>(challengeType);
   const visibleRef = useRef<boolean>(visible);
   const onVerifiedRef = useRef(onVerified);
 
@@ -207,11 +218,16 @@ export function FaceVerificationModal({
     }
   }, []);
 
-  // Automatically start embedded live camera scanner (UPI-scanner style, no manual shutter)
+  // Automatically start embedded live camera scanner (2-step live human anti-spoof scan)
   const startAutoScanner = useCallback(async () => {
     clearTimers();
     isVerifiedDispatchedRef.current = false;
     captureInFlightRef.current = false;
+    centerFrameRef.current = null;
+    const nextChallenge = pickRandomChallenge();
+    challengeTypeRef.current = nextChallenge;
+    setChallengeType(nextChallenge);
+    setLivenessPhase('CENTER');
     setErrorMessage(null);
     setCapturedPhotoUri(null);
     setScanProgress(0);
@@ -310,7 +326,12 @@ export function FaceVerificationModal({
   }, [clearTimers]);
 
   const verifyCapturedPhotoWithServer = useCallback(
-    async (previewUri: string, base64Payload?: string | null) => {
+    async (
+      previewUri: string,
+      base64Payload?: string | null,
+      challengeDataUrl?: string | null,
+      activeChallengeType?: LivenessChallengeType
+    ) => {
       stopScanAnimation();
       setCapturedPhotoUri(previewUri);
       setStep('CAPTURING');
@@ -325,6 +346,12 @@ export function FaceVerificationModal({
 
       const verifyRes = await sellerApi.verifyShiftFace({
         facePhoto: dataUrl,
+        ...(challengeDataUrl
+          ? {
+              challengePhoto: challengeDataUrl,
+              challengeType: activeChallengeType || challengeTypeRef.current,
+            }
+          : {}),
         purpose: mode === 'END' ? 'END' : 'START',
       });
 
@@ -333,8 +360,8 @@ export function FaceVerificationModal({
       setScanProgress(100);
       setMatchStatusLabel(
         verifyRes.matched
-          ? `Face Matched (${Math.round((verifyRes.confidence ?? 0.9) * 100)}%) ✓`
-          : 'Selfie Verified ✓'
+          ? `Live Face Matched (${Math.round((verifyRes.confidence ?? 0.9) * 100)}%) ✓`
+          : 'Live Human Verified ✓'
       );
       setStep('VERIFIED');
 
@@ -356,74 +383,106 @@ export function FaceVerificationModal({
     [mode, stopScanAnimation]
   );
 
-  // Silently capture real frame from the live front camera once aligned and verify brightness/detail + real server face match
-  const captureLiveFrameSilently = useCallback(async () => {
-    if (captureInFlightRef.current || isVerifiedDispatchedRef.current || !visibleRef.current) {
-      return;
+  const captureSingleValidatedFrame = useCallback(async () => {
+    const cam = cameraRef.current;
+    if (!cam || typeof cam.takePictureAsync !== 'function') {
+      throw new Error('Camera is not ready');
     }
-    captureInFlightRef.current = true;
 
-    try {
-      const cam = cameraRef.current;
-      if (!cam || typeof cam.takePictureAsync !== 'function') {
-        throw new Error('Camera is not ready');
+    const photo = await cam.takePictureAsync({
+      quality: 0.55,
+      shutterSound: false,
+      skipProcessing: false,
+      base64: true,
+    });
+
+    if (!visibleRef.current) return null;
+    if (!photo?.uri) {
+      throw new Error('Empty camera frame');
+    }
+
+    const webMetrics = await analyzeWebFrameBrightness(photo.uri);
+    if (!visibleRef.current) return null;
+
+    const frameCheck = validateCapturedFaceFrame({
+      width: photo.width,
+      height: photo.height,
+      base64Length: typeof photo.base64 === 'string' ? photo.base64.length : undefined,
+      ...webMetrics,
+    });
+
+    if (!frameCheck.valid) {
+      throw new Error(frameCheck.reason || 'No clear face detected. Move to clear light and retry.');
+    }
+
+    const compressed = await compressImage(photo.uri, { maxWidth: 720, maxHeight: 720, quality: 0.65 }).catch(
+      () => ({ uri: photo.uri })
+    );
+    if (!visibleRef.current) return null;
+
+    const dataUrl = await imageAssetToDataUrl(
+      compressed.uri,
+      compressed.uri.startsWith('data:image/') ? compressed.uri : photo.base64
+    );
+    if (!dataUrl) {
+      throw new Error('Could not encode camera image. Please try scanning again.');
+    }
+
+    return { previewUri: compressed.uri, dataUrl };
+  }, []);
+
+  // Captures Step 1 (Center) then Step 2 (Live Head-Turn Challenge) silently to defeat phone/laptop screens
+  const captureLiveFrameSilently = useCallback(
+    async (phase: LivenessPhase): Promise<boolean> => {
+      if (captureInFlightRef.current || isVerifiedDispatchedRef.current || !visibleRef.current) {
+        return false;
       }
+      captureInFlightRef.current = true;
 
-      const photo = await cam.takePictureAsync({
-        quality: 0.55,
-        shutterSound: false,
-        skipProcessing: false,
-        base64: true,
-      });
+      try {
+        const frame = await captureSingleValidatedFrame();
+        if (!frame || !visibleRef.current) return false;
 
-      if (!visibleRef.current) return;
+        if (phase === 'CENTER') {
+          centerFrameRef.current = frame;
+          setLivenessPhase('CHALLENGE');
+          return true;
+        }
 
-      if (!photo?.uri) {
-        throw new Error('Empty camera frame');
-      }
+        const firstFrame = centerFrameRef.current;
+        if (!firstFrame) {
+          centerFrameRef.current = frame;
+          setLivenessPhase('CHALLENGE');
+          return true;
+        }
 
-      const webMetrics = await analyzeWebFrameBrightness(photo.uri);
-      if (!visibleRef.current) return;
-
-      const frameCheck = validateCapturedFaceFrame({
-        width: photo.width,
-        height: photo.height,
-        base64Length: typeof photo.base64 === 'string' ? photo.base64.length : undefined,
-        ...webMetrics,
-      });
-
-      if (!frameCheck.valid) {
+        await verifyCapturedPhotoWithServer(
+          firstFrame.previewUri,
+          firstFrame.dataUrl,
+          frame.dataUrl,
+          challengeTypeRef.current
+        );
+        return true;
+      } catch (err: any) {
+        console.warn('[FaceVerification] Auto-scan verification failed:', err);
+        if (!visibleRef.current) return false;
         stopScanAnimation();
+        centerFrameRef.current = null;
+        setCapturedPhotoUri(null);
         setStep('ERROR');
-        setErrorMessage(frameCheck.reason || 'No clear face detected. Move to light and retry.');
-        return;
+        setErrorMessage(
+          err?.message ||
+            'Live face verification failed. Hold your phone in clear light without any screen or photo and retry.'
+        );
+        return false;
+      } finally {
+        captureInFlightRef.current = false;
       }
+    },
+    [captureSingleValidatedFrame, stopScanAnimation, verifyCapturedPhotoWithServer]
+  );
 
-      const compressed = await compressImage(photo.uri, { maxWidth: 800, maxHeight: 800, quality: 0.7 }).catch(
-        () => ({ uri: photo.uri })
-      );
-      if (!visibleRef.current) return;
-
-      await verifyCapturedPhotoWithServer(
-        compressed.uri,
-        compressed.uri.startsWith('data:image/') ? compressed.uri : photo.base64
-      );
-    } catch (err: any) {
-      console.warn('[FaceVerification] Auto-scan verification failed:', err);
-      if (!visibleRef.current) return;
-      stopScanAnimation();
-      setCapturedPhotoUri(null);
-      setStep('ERROR');
-      setErrorMessage(
-        err?.message ||
-          'Face verification failed. Hold your phone steady in clear light or use Backup Verification.'
-      );
-    } finally {
-      captureInFlightRef.current = false;
-    }
-  }, [stopScanAnimation, verifyCapturedPhotoWithServer]);
-
-  // Animate live laser scanner + automatic scan progress after auto-exposure settles
+  // Animate live laser scanner + 2-phase live motion challenge (Center -> Slight Head Turn)
   useEffect(() => {
     if (!visible || step !== 'LIVE_SCAN') {
       stopScanAnimation();
@@ -456,28 +515,49 @@ export function FaceVerificationModal({
       };
     }
 
+    let cancelled = false;
     let progress = 10;
+    let centerCaptured = false;
+    let challengeCaptured = false;
+    let challengeTicksWait = 0;
     setScanProgress(progress);
     if (scanIntervalRef.current) clearInterval(scanIntervalRef.current);
 
-    // Wait 750ms for front camera auto-exposure/focus before sampling the frame
+    // Wait 650ms for front camera auto-exposure/focus before sampling Phase 1 & Phase 2
     const settleTimer = setTimeout(() => {
-      scanIntervalRef.current = setInterval(() => {
-        progress += 10;
-        const clamped = Math.min(progress, 90);
-        setScanProgress(clamped);
+      scanIntervalRef.current = setInterval(async () => {
+        if (cancelled || !visibleRef.current) return;
 
-        if (progress >= 90) {
+        if (!centerCaptured) {
+          progress = Math.min(progress + 10, 45);
+          setScanProgress(progress);
+          if (progress >= 45 && !captureInFlightRef.current) {
+            const ok = await captureLiveFrameSilently('CENTER');
+            if (ok) {
+              centerCaptured = true;
+            }
+          }
+          return;
+        }
+
+        // Wait ~1.75s after prompting "Turn slightly LEFT/RIGHT" before capturing Phase 2
+        challengeTicksWait += 1;
+        progress = Math.min(45 + challengeTicksWait * 5, 95);
+        setScanProgress(progress);
+
+        if (challengeTicksWait >= 10 && !challengeCaptured && !captureInFlightRef.current) {
+          challengeCaptured = true;
           if (scanIntervalRef.current) {
             clearInterval(scanIntervalRef.current);
             scanIntervalRef.current = null;
           }
-          captureLiveFrameSilently();
+          await captureLiveFrameSilently('CHALLENGE');
         }
       }, 175);
-    }, 750);
+    }, 650);
 
     return () => {
+      cancelled = true;
       clearTimeout(settleTimer);
       if (scanIntervalRef.current) {
         clearInterval(scanIntervalRef.current);
@@ -528,31 +608,9 @@ export function FaceVerificationModal({
 
     try {
       if (Platform.OS === 'web') {
-        const res = await ImagePicker.launchImageLibraryAsync({
-          mediaTypes: ['images'],
-          allowsEditing: false,
-          quality: 0.7,
-          base64: true,
-        });
-        if (res.canceled || !res.assets?.[0]?.uri) {
-          setStep('ERROR');
-          setErrorMessage('No photo selected. Please capture or choose a photo.');
-          return;
-        }
-        const webAsset = res.assets[0];
-        const webMetrics = await analyzeWebFrameBrightness(webAsset.uri);
-        const frameCheck = validateCapturedFaceFrame({
-          width: webAsset.width,
-          height: webAsset.height,
-          base64Length: typeof webAsset.base64 === 'string' ? webAsset.base64.length : undefined,
-          ...webMetrics,
-        });
-        if (!frameCheck.valid) {
-          setStep('ERROR');
-          setErrorMessage(frameCheck.reason || 'Selected image is too dark or blank.');
-          return;
-        }
-        await verifyCapturedPhotoWithServer(webAsset.uri, webAsset.base64);
+        // Disallow static gallery photo uploads on web/desktop (blocks PC/laptop photo spoofing)
+        setStep('ERROR');
+        setErrorMessage('Live front-camera scanner is required. Gallery photo uploads are disabled for security.');
         return;
       }
 
@@ -563,7 +621,8 @@ export function FaceVerificationModal({
         return;
       }
 
-      const res = await ImagePicker.launchCameraAsync({
+      // Capture Step 1 (front-facing) then Step 2 (slight head turn) via native front camera
+      const res1 = await ImagePicker.launchCameraAsync({
         mediaTypes: ['images'],
         cameraType: ImagePicker.CameraType.front,
         allowsEditing: false,
@@ -571,30 +630,53 @@ export function FaceVerificationModal({
         base64: true,
       });
 
-      if (res.canceled || !res.assets || res.assets.length === 0 || !res.assets[0]?.uri) {
+      if (res1.canceled || !res1.assets || res1.assets.length === 0 || !res1.assets[0]?.uri) {
         setStep('ERROR');
         setErrorMessage('Face scan was cancelled. Please try again.');
         return;
       }
 
-      const asset = res.assets[0];
-      const frameCheck = validateCapturedFaceFrame({
-        width: asset.width,
-        height: asset.height,
-        base64Length: typeof asset.base64 === 'string' ? asset.base64.length : undefined,
+      const asset1 = res1.assets[0];
+      const frameCheck1 = validateCapturedFaceFrame({
+        width: asset1.width,
+        height: asset1.height,
+        base64Length: typeof asset1.base64 === 'string' ? asset1.base64.length : undefined,
       });
-      if (!frameCheck.valid) {
+      if (!frameCheck1.valid) {
         setStep('ERROR');
-        setErrorMessage(frameCheck.reason || 'Captured selfie was too dark or blank. Please retry in bright light.');
+        setErrorMessage(frameCheck1.reason || 'Captured selfie was too dark or blank. Please retry in bright light.');
         return;
       }
 
-      const compressed = await compressImage(asset.uri, { maxWidth: 800, maxHeight: 800, quality: 0.7 }).catch(
-        () => ({ uri: asset.uri })
+      const res2 = await ImagePicker.launchCameraAsync({
+        mediaTypes: ['images'],
+        cameraType: ImagePicker.CameraType.front,
+        allowsEditing: false,
+        quality: 0.65,
+        base64: true,
+      });
+
+      if (res2.canceled || !res2.assets || res2.assets.length === 0 || !res2.assets[0]?.uri) {
+        setStep('ERROR');
+        setErrorMessage('Live 2nd step (slight head turn) is required. Please try again.');
+        return;
+      }
+
+      const asset2 = res2.assets[0];
+      const [compressed1, compressed2] = await Promise.all([
+        compressImage(asset1.uri, { maxWidth: 720, maxHeight: 720, quality: 0.65 }).catch(() => ({ uri: asset1.uri })),
+        compressImage(asset2.uri, { maxWidth: 720, maxHeight: 720, quality: 0.65 }).catch(() => ({ uri: asset2.uri })),
+      ]);
+
+      const challengeDataUrl = await imageAssetToDataUrl(
+        compressed2.uri,
+        compressed2.uri.startsWith('data:image/') ? compressed2.uri : asset2.base64
       );
       await verifyCapturedPhotoWithServer(
-        compressed.uri,
-        compressed.uri.startsWith('data:image/') ? compressed.uri : asset.base64
+        compressed1.uri,
+        compressed1.uri.startsWith('data:image/') ? compressed1.uri : asset1.base64,
+        challengeDataUrl,
+        challengeTypeRef.current
       );
     } catch (err: any) {
       setCapturedPhotoUri(null);
@@ -755,15 +837,35 @@ export function FaceVerificationModal({
               )}
               {step === 'LIVE_SCAN' && (
                 <View style={{ alignItems: 'center', width: '100%' }}>
-                  <Text style={styles.statusScanningText}>
-                    {cameraReady
-                      ? `Scanning face automatically... ${scanProgress}%`
-                      : 'Hold phone in front of your face...'}
-                  </Text>
+                  <View style={styles.livenessPromptRow}>
+                    {livenessPhase === 'CHALLENGE' ? (
+                      <Ionicons
+                        name={challengeType === 'TURN_LEFT' ? 'arrow-back-circle' : 'arrow-forward-circle'}
+                        size={18}
+                        color={BrandColors.green.primary}
+                        style={{ marginRight: 6 }}
+                      />
+                    ) : null}
+                    <Text
+                      style={[
+                        styles.statusScanningText,
+                        livenessPhase === 'CHALLENGE' && { color: BrandColors.green.primary },
+                      ]}
+                    >
+                      {!cameraReady
+                        ? 'Hold phone in front of your face...'
+                        : livenessPhase === 'CENTER'
+                        ? `Step 1/2: Look straight in circle (${scanProgress}%)`
+                        : challengeType === 'TURN_LEFT'
+                        ? `Step 2/2: Turn head slightly LEFT (${scanProgress}%)`
+                        : `Step 2/2: Turn head slightly RIGHT (${scanProgress}%)`}
+                    </Text>
+                  </View>
                   <View style={styles.progressBarBg}>
                     <View
                       style={[
                         styles.progressBarFill,
+                        livenessPhase === 'CHALLENGE' && { backgroundColor: BrandColors.green.primary },
                         { width: `${cameraReady ? scanProgress : 15}%` },
                       ]}
                     />
@@ -798,7 +900,7 @@ export function FaceVerificationModal({
           <View style={styles.disclaimerBox}>
             <Ionicons name="shield-checkmark" size={16} color="#64748B" style={{ marginRight: 6 }} />
             <Text style={styles.disclaimerText}>
-              Selfie verification is used strictly for duty attendance matching in clear light.
+              Live 2-step face scan blocks photos, PCs, and mobile screens. Look straight, then turn slightly.
             </Text>
           </View>
 
@@ -1087,6 +1189,11 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: BrandColors.pink.primary,
     marginBottom: 6,
+  },
+  livenessPromptRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   statusVerifiedText: {
     fontSize: 14,
